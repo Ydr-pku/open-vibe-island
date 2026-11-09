@@ -64,6 +64,15 @@ struct NPUIslandPresentationTests {
     }
 
     @Test
+    func networkRowsKeepUnknownSeparateFromZeroAndCapVisibleHeight() {
+        #expect(NPUIslandPresentation.networkSpeed(nil) == "—")
+        #expect(NPUIslandPresentation.networkSpeed(0) == "0 B/s")
+        #expect(NPUIslandPresentation.networkSpeed(1_200_000) == "1.2 MB/s")
+        #expect(NPUIslandPresentation.networkSectionHeight(interfaceCount: 0) == 16)
+        #expect(NPUIslandPresentation.networkSectionHeight(interfaceCount: 4) == 32)
+    }
+
+    @Test
     func expandedPanelReservesChipRowsEvenWithoutProcesses() {
         let monitor = MonitorStore(startsTimer: false)
         var snapshot = MonitorStore.demoSnapshot(at: Date())

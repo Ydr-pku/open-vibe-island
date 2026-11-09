@@ -275,6 +275,10 @@
 "npu.disconnected" = "通过 SSH 连接后查看 NPU 运行进程。";
 "npu.failed" = "连接失败，请打开 SSH 重新连接。";
 "npu.stale" = "采样已暂停或数据已过期";
+"npu.network" = "网卡";
+"npu.network.download" = "下载";
+"npu.network.upload" = "上传";
+"npu.network.help" = "默认路由网卡的流量，包含远程机器上所有应用的网络活动。";
 "npu.chips" = "个芯片";
 "npu.address" = "SSH 地址";
 "npu.password" = "SSH 密码";

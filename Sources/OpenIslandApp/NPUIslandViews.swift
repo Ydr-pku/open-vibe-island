@@ -10,6 +10,20 @@ enum NPUIslandPresentation {
     static let utilizationHeaderHeight: CGFloat = 14
     static let utilizationHeaderSpacing: CGFloat = 4
     static let sectionSpacing: CGFloat = 8
+    static let networkRowHeight: CGFloat = 16
+    static let visibleNetworkRows = 2
+
+    static func networkSectionHeight(interfaceCount: Int) -> CGFloat {
+        networkRowHeight * CGFloat(max(1, min(visibleNetworkRows, interfaceCount)))
+    }
+
+    static func networkSpeed(_ value: Double?) -> String {
+        guard let value, value.isFinite, value >= 0 else { return "—" }
+        if value >= 1_000_000_000 { return String(format: "%.1f GB/s", value / 1_000_000_000) }
+        if value >= 1_000_000 { return String(format: "%.1f MB/s", value / 1_000_000) }
+        if value >= 1_000 { return String(format: "%.1f KB/s", value / 1_000) }
+        return String(format: "%.0f B/s", value)
+    }
 
     static func utilizationRowsHeight(deviceCount: Int) -> CGFloat {
         utilizationRowHeight * CGFloat(min(visibleDeviceRows, deviceCount))
@@ -29,7 +43,8 @@ enum NPUIslandPresentation {
     static func contentHeight(for monitor: MonitorStore) -> CGFloat {
         guard monitor.state == .connected, let snapshot = monitor.snapshot else { return 84 }
         let utilization = utilizationSectionHeight(deviceCount: snapshot.devices.count)
-        return 68 + (utilization > 0 ? utilization + sectionSpacing : 0)
+        return 68 + networkSectionHeight(interfaceCount: monitor.networkRates.count) + sectionSpacing
+            + (utilization > 0 ? utilization + sectionSpacing : 0)
             + rowHeight * CGFloat(max(1, min(visibleRows, snapshot.processes.count)))
     }
 
@@ -89,6 +104,8 @@ struct NPUProcessPanel: View {
                     .font(.system(size: 9, design: .monospaced))
                     .foregroundStyle(fresh ? .white.opacity(0.38) : .orange)
 
+                    networkSection(at: context.date)
+
                     if !snapshot.devices.isEmpty {
                         utilizationSection(snapshot.devices, fresh: fresh)
                     }
@@ -136,6 +153,53 @@ struct NPUProcessPanel: View {
         case .disconnected: lang.t("npu.disconnected")
         case .connected: lang.t("npu.stale")
         }
+    }
+
+    private func networkSection(at date: Date) -> some View {
+        let rates = monitor.networkRates
+        let fresh = NPUIslandPresentation.isFresh(
+            state: monitor.state, isPaused: monitor.isPaused, lastUpdated: monitor.networkLastUpdated,
+            refreshInterval: monitor.refreshInterval, at: date
+        )
+        return ScrollView(.vertical) {
+            VStack(spacing: 0) {
+                if rates.isEmpty {
+                    networkRow(nil, fresh: false)
+                } else {
+                    ForEach(rates) { rate in
+                        networkRow(rate, fresh: fresh)
+                    }
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(rates.count > NPUIslandPresentation.visibleNetworkRows ? .visible : .hidden)
+        .frame(height: NPUIslandPresentation.networkSectionHeight(interfaceCount: rates.count))
+    }
+
+    private func networkRow(_ rate: NetworkInterfaceRate?, fresh: Bool) -> some View {
+        let download = NPUIslandPresentation.networkSpeed(fresh ? rate?.receivedPerSecond : nil)
+        let upload = NPUIslandPresentation.networkSpeed(fresh ? rate?.transmittedPerSecond : nil)
+        return HStack(spacing: 8) {
+            Text(lang.t("npu.network"))
+                .foregroundStyle(.white.opacity(0.65))
+            Text(rate?.name ?? "—")
+                .lineLimit(1).truncationMode(.middle)
+                .foregroundStyle(.white.opacity(0.45))
+            Spacer(minLength: 0)
+            Text("↓ \(download)")
+                .foregroundStyle(.cyan.opacity(fresh && rate?.receivedPerSecond != nil ? 0.9 : 0.4))
+                .fixedSize(horizontal: true, vertical: false)
+            Text("↑ \(upload)")
+                .foregroundStyle(.white.opacity(fresh && rate?.transmittedPerSecond != nil ? 0.65 : 0.4))
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+        .frame(height: NPUIslandPresentation.networkRowHeight)
+        .help(lang.t("npu.network.help"))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(lang.t("npu.network")) \(rate?.name ?? "—")")
+        .accessibilityValue("\(lang.t("npu.network.download")) \(download), \(lang.t("npu.network.upload")) \(upload)")
     }
 
     private func utilizationSection(_ devices: [NPUDevice], fresh: Bool) -> some View {

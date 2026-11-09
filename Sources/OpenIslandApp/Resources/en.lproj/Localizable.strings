@@ -275,6 +275,10 @@
 "npu.disconnected" = "Connect via SSH to view NPU processes.";
 "npu.failed" = "Connection failed. Open SSH to reconnect.";
 "npu.stale" = "Sampling paused or data out of date";
+"npu.network" = "Network";
+"npu.network.download" = "Receive";
+"npu.network.upload" = "Send";
+"npu.network.help" = "Default-route interface traffic; includes all applications on the remote host.";
 "npu.chips" = "chips";
 "npu.address" = "SSH address";
 "npu.password" = "SSH password";
