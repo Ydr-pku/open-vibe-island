@@ -53,7 +53,7 @@ struct V6RightSlotView: View {
                         Text(quota.title).foregroundStyle(.white.opacity(0.8))
                         VStack(spacing: 0) {
                             Text(quota.remaining.map(String.init) ?? "—").foregroundStyle(.green)
-                            Text(quota.timeRemaining.map(String.init) ?? "—").foregroundStyle(.white)
+                            Text(quota.timeRemaining.map(String.init) ?? "—").foregroundStyle(.white.opacity(0.8))
                         }
                         Text("%").foregroundStyle(.white.opacity(0.8))
                     }
