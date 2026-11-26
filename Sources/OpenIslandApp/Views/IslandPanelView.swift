@@ -595,8 +595,10 @@ struct IslandPanelView: View {
             UsageMiniChartRow(
                 label: lang.t("island.usageHistory.official30d"),
                 points: official,
-                tint: Color(hex: AgentTool.codex.brandColorHex) ?? .blue
+                tint: .green,
+                usesSourceColors: true
             )
+            .help(lang.t("island.usageHistory.geminiCoverage") + "\n" + model.geminiUsage.status)
             UsageMiniChartRow(
                 label: lang.t("island.usageHistory.local30d"),
                 points: local,
@@ -663,38 +665,50 @@ struct IslandPanelView: View {
     }
 
     private var usageSourceStyles: [UsageSourceStyle] {
-        let ids = (model.codexLocalUsageSnapshot?.sources ?? []).map(\.sourceID).sorted {
-            if $0 == "local" { return $1 != "local" }
-            if $1 == "local" { return false }
-            return $0 < $1
-        }
-        let remoteIDs = ids.filter { $0 != "local" }
-        let palette: [Color] = [.orange, .cyan, .purple, .pink, .yellow, .mint, .indigo]
-        return ids.map { id in
-            if id == "local" {
-                return UsageSourceStyle(id: id, label: lang.t("island.usageHistory.localSource"), color: .green)
+        let codex = model.codexLocalUsageSnapshot?.sources ?? []
+        let gemini = model.geminiUsage.sources
+        return [("Codex", codex), ("Antig.", gemini)].flatMap { provider, sources in
+            sources.map { source in
+                let local = source.sourceID == "local"
+                let machine = local ? lang.t("island.usageHistory.localSource")
+                    : model.hooks.codexRemoteUsageSources.first { $0.hostID == source.sourceID }?.sshAlias
+                        ?? lang.t("island.usageHistory.remoteSource")
+                let color: Color = provider == "Codex"
+                    ? (local ? Color(red: 0.35, green: 0.95, blue: 0.48) : Color(red: 0.08, green: 0.52, blue: 0.23))
+                    : (local ? Color(red: 1, green: 0.68, blue: 0.28) : Color(red: 0.72, green: 0.32, blue: 0.05))
+                return UsageSourceStyle(id: provider + "/" + source.sourceID,
+                                        label: provider + " · " + machine, color: color)
             }
-            let index = remoteIDs.firstIndex(of: id) ?? 0
-            let alias = model.hooks.codexRemoteUsageSources.first { $0.hostID == id }?.sshAlias
-            let label = alias ?? (remoteIDs.count == 1
-                ? lang.t("island.usageHistory.remoteSource")
-                : lang.t("island.usageHistory.remoteSource") + " \(index + 1)")
-            let color = index < palette.count ? palette[index] : Color(
-                hue: (Double(index) * 0.61803398875).truncatingRemainder(dividingBy: 1),
-                saturation: 0.65, brightness: 0.95
-            )
-            return UsageSourceStyle(id: id, label: label, color: color)
         }
     }
 
-    private func usageSourceSegments(key: String, hourly: Bool) -> [UsageHistorySegment] {
-        let buckets = model.codexLocalUsageSnapshot?.sources ?? []
+    private func usageSourceSegments(key: String, hourly: Bool, geminiOnly: Bool = false) -> [UsageHistorySegment] {
+        let codex = model.codexLocalUsageSnapshot?.sources ?? []
+        let gemini = model.geminiUsage.sources
         return usageSourceStyles.compactMap { style in
-            guard let source = buckets.first(where: { $0.sourceID == style.id }),
+            let isGemini = style.id.hasPrefix("Antig./")
+            guard !geminiOnly || isGemini else { return nil }
+            let sources = isGemini ? gemini : codex
+            let prefix = isGemini ? "Antig./" : "Codex/"
+            let sourceID = String(style.id.dropFirst(prefix.count))
+            guard let source = sources.first(where: { $0.sourceID == sourceID }),
                   let tokens = (hourly ? source.hourlyBuckets : source.dailyBuckets).first(where: { $0.key == key })?.tokens,
                   tokens > 0 else { return nil }
             return UsageHistorySegment(source: style, tokens: tokens)
         }
+    }
+
+    private func combinedUsagePoint(id: String, label: String, key: String, codexTokens: Int64?,
+                                    hourly: Bool, account: Bool = false) -> UsageHistoryPoint {
+        var segments = usageSourceSegments(key: key, hourly: hourly, geminiOnly: account)
+        let geminiTokens = segments.filter { $0.source.id.hasPrefix("Antig./") }.reduce(Int64(0)) { $0 + $1.tokens }
+        if let codexTokens, codexTokens > 0,
+           account || !segments.contains(where: { $0.source.id.hasPrefix("Codex/") }) {
+            segments.insert(.init(source: .init(id: "Codex/account", label: "Codex", color: .green),
+                                  tokens: codexTokens), at: 0)
+        }
+        let tokens = codexTokens.map { $0 + geminiTokens } ?? (geminiTokens > 0 ? geminiTokens : nil)
+        return UsageHistoryPoint(id: id, label: label, tokens: tokens, segments: segments)
     }
 
     private func usageHistoryPoints(kind: UsageHistoryKind) -> [UsageHistoryPoint] {
@@ -718,11 +732,8 @@ struct IslandPanelView: View {
                 let isCompleteDay = date <= yesterday
                 let isCovered = firstAvailableKey.map { key >= $0 } == true && isCompleteDay
                 let tokens = values[key] ?? (isCovered ? 0 : nil)
-                return UsageHistoryPoint(
-                    id: "official-\(key)",
-                    label: key,
-                    tokens: tokens
-                )
+                return combinedUsagePoint(id: "official-\(key)", label: key, key: key,
+                                          codexTokens: tokens, hourly: false, account: true)
             }
 
         case .localDaily:
@@ -738,12 +749,9 @@ struct IslandPanelView: View {
                 }
                 let key = Self.dayKey(for: date, calendar: calendar)
                 let isCovered = firstAvailableKey.map { key >= $0 } == true
-                return UsageHistoryPoint(
-                    id: "local-\(key)",
-                    label: key,
-                    tokens: values[key] ?? (isCovered && !remoteHasUnattributed ? 0 : nil),
-                    segments: usageSourceSegments(key: key, hourly: false)
-                )
+                return combinedUsagePoint(id: "local-\(key)", label: key, key: key,
+                                          codexTokens: values[key] ?? (isCovered && !remoteHasUnattributed ? 0 : nil),
+                                          hourly: false)
             }
 
         case .localHourly:
@@ -756,12 +764,9 @@ struct IslandPanelView: View {
                 || (model.codexLocalUsageSnapshot?.unattributedRemoteHourlyTokens ?? 0) > 0
             return (0..<24).map { hour in
                 let key = String(format: "%02d", hour)
-                return UsageHistoryPoint(
-                    id: "hour-\(key)",
-                    label: "\(key):00",
-                    tokens: hour <= currentHour ? (values[key] ?? (remoteHasUnattributed ? nil : 0)) : nil,
-                    segments: usageSourceSegments(key: key, hourly: true)
-                )
+                return combinedUsagePoint(id: "hour-\(key)", label: "\(key):00", key: key,
+                                          codexTokens: hour <= currentHour ? (values[key] ?? (remoteHasUnattributed ? nil : 0)) : nil,
+                                          hourly: true)
             }
         }
     }

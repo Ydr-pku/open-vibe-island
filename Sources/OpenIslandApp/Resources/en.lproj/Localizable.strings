@@ -309,3 +309,5 @@
 
 "island.usageHistory.localSource" = "This Mac";
 "island.usageHistory.remoteSource" = "Remote";
+
+"island.usageHistory.geminiCoverage" = "Codex account total has no machine breakdown. Gemini includes only histories from synchronized machines. Light: local; dark: remote.";

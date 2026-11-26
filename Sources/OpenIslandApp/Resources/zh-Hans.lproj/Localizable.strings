@@ -309,3 +309,5 @@
 
 "island.usageHistory.localSource" = "本机";
 "island.usageHistory.remoteSource" = "远程";
+
+"island.usageHistory.geminiCoverage" = "Codex 账户总量无法区分机器；Gemini 仅包含已同步机器的历史。浅色为本机，深色为远程。";

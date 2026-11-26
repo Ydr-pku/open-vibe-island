@@ -17,8 +17,8 @@ struct AgentsGridRightSlotTests {
                 CodexUsageWindow(
                     key: "primary",
                     label: "5h",
-                    usedPercentage: 27,
-                    leftPercentage: 73,
+                    usedPercentage: 99,
+                    leftPercentage: 1,
                     windowMinutes: 300,
                     resetsAt: nil
                 ),
@@ -33,12 +33,12 @@ struct AgentsGridRightSlotTests {
             ]
         )
 
-        guard case let .usage(remaining, resetTime)? = model.islandClosedRightSlotContent() else {
+        guard case let .weekly(quotas)? = model.islandClosedRightSlotContent() else {
             Issue.record("Expected official usage right-slot content")
             return
         }
-        #expect(remaining == 12)
-        #expect(resetTime == 50)
+        #expect(quotas.first?.remaining == 12)
+        #expect(quotas.first?.timeRemaining == 50)
     }
 
     @Test
@@ -50,12 +50,12 @@ struct AgentsGridRightSlotTests {
             usedPercentage: 27
         )
 
-        guard case let .usage(remaining, resetTime)? = model.islandClosedRightSlotContent() else {
+        guard case let .weekly(quotas)? = model.islandClosedRightSlotContent() else {
             Issue.record("Expected rollout rate limits to use the quota slot")
             return
         }
-        #expect(remaining == 73)
-        #expect(resetTime == 50)
+        #expect(quotas.first?.remaining == 73)
+        #expect(quotas.first?.timeRemaining == 50)
     }
 
     @Test
@@ -66,20 +66,26 @@ struct AgentsGridRightSlotTests {
             makeSession(id: "s-\($0)", firstSeenAt: .now, updatedAt: .now)
         })
 
-        #expect(model.islandClosedRightSlotContent() == .usage(
-            quotaRemainingPercentage: nil,
-            resetTimeRemainingPercentage: nil
-        ))
+        if case .weekly(let quotas) = model.islandClosedRightSlotContent() {
+            #expect(quotas.map(\.title) == ["Codex", "Antig."])
+            #expect(quotas.first?.remaining == nil)
+            #expect(quotas.first?.timeRemaining == nil)
+        } else {
+            Issue.record("Expected weekly usage")
+        }
 
         model.hooks.codexUsageSnapshot = CodexUsageSnapshot(
             sourceFilePath: CodexAppServerClient.rateLimitsSourceIdentifier,
             capturedAt: .now,
             windows: []
         )
-        #expect(model.islandClosedRightSlotContent() == .usage(
-            quotaRemainingPercentage: nil,
-            resetTimeRemainingPercentage: nil
-        ))
+        if case .weekly(let quotas) = model.islandClosedRightSlotContent() {
+            #expect(quotas.map(\.title) == ["Codex", "Antig."])
+            #expect(quotas.first?.remaining == nil)
+            #expect(quotas.first?.timeRemaining == nil)
+        } else {
+            Issue.record("Expected weekly usage")
+        }
     }
 
     @Test
@@ -284,11 +290,11 @@ struct AgentsGridRightSlotTests {
             capturedAt: .now,
             windows: [CodexUsageWindow(
                 key: "primary",
-                label: "5h",
+                label: "7d",
                 usedPercentage: usedPercentage,
                 leftPercentage: 100 - usedPercentage,
-                windowMinutes: 300,
-                resetsAt: .now.addingTimeInterval(2.5 * 60 * 60)
+                windowMinutes: 10_080,
+                resetsAt: .now.addingTimeInterval(3.5 * 24 * 60 * 60)
             )]
         )
     }

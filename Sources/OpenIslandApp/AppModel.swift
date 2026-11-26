@@ -66,6 +66,7 @@ final class AppModel {
     let overlay = OverlayUICoordinator()
     let discovery = SessionDiscoveryCoordinator()
     let monitoring = ProcessMonitoringCoordinator()
+    let geminiUsage = GeminiUsageMonitor()
     let codexAppServer = CodexAppServerCoordinator()
     let updateChecker = UpdateChecker()
     let npuMonitor = MonitorStore()
@@ -116,7 +117,7 @@ final class AppModel {
     var codexAccountUsageSnapshot: CodexAccountUsageSnapshot? { hooks.codexAccountUsageSnapshot }
     var codexLocalUsageSnapshot: CodexLocalUsageSnapshot? { hooks.codexLocalUsageSnapshot }
     var hasCodexUsageHistory: Bool {
-        codexAccountUsageSnapshot != nil || codexLocalUsageSnapshot != nil
+        codexAccountUsageSnapshot != nil || codexLocalUsageSnapshot != nil || !geminiUsage.snapshots.isEmpty
     }
     var hooksBinaryURL: URL? { hooks.hooksBinaryURL }
     var codexHooksInstalled: Bool { hooks.codexHooksInstalled }
@@ -671,6 +672,10 @@ final class AppModel {
         hooks.onStatusMessage = { [weak self] message in
             self?.lastActionMessage = message
         }
+        hooks.onGeminiUsageRefresh = { [weak self] in
+            guard let self else { return }
+            Task { await self.geminiUsage.refresh(remoteSources: self.hooks.codexRemoteUsageSources) }
+        }
         hooks.onCodexUsageHistoryUpdated = { [weak self] in
             self?.refreshOverlayPlacementIfVisible()
         }
@@ -983,10 +988,13 @@ final class AppModel {
     func islandClosedRightSlotContent() -> IslandRightSlotContent? {
         if showCodexUsage {
             let usage = officialClosedUsage
-            return .usage(
-                quotaRemainingPercentage: usage?.quotaRemainingPercentage,
-                resetTimeRemainingPercentage: usage?.resetTimeRemainingPercentage
-            )
+            let gemini = geminiUsage.weekly
+            return .weekly([
+                .init(title: "Codex", remaining: usage?.quotaRemainingPercentage,
+                      timeRemaining: usage?.resetTimeRemainingPercentage),
+                .init(title: "Antig.", remaining: gemini.map { Int(min(100, max(0, $0.remaining)).rounded()) },
+                      timeRemaining: UsagePercentage.resetTimeRemaining(resetsAt: gemini?.resetDate, windowMinutes: 10_080))
+            ])
         }
 
         let sessions = surfacedSessions
@@ -1029,7 +1037,7 @@ final class AppModel {
     )? {
         // Both the live account API and rollout fallback contain account rate
         // limits. Token history is a separate model and never enters this path.
-        guard let window = codexUsageSnapshot?.windows.max(by: {
+        guard let window = codexUsageSnapshot?.windows.filter({ $0.windowMinutes == 10_080 }).max(by: {
             $0.usedPercentage < $1.usedPercentage
         }) else {
             return nil

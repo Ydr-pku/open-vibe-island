@@ -87,6 +87,8 @@ final class HookInstallationCoordinator {
     var codexLocalUsageHistoryProvider: (@Sendable ([CodexDesktopThreadUsage], [CodexRemoteUsageArchive]) async -> CodexLocalUsageSnapshot)?
 
     @ObservationIgnored
+    var onGeminiUsageRefresh: (() -> Void)?
+
     var onCodexUsageHistoryUpdated: (() -> Void)?
 
     @ObservationIgnored
@@ -862,6 +864,7 @@ final class HookInstallationCoordinator {
     }
 
     func refreshCodexUsageHistoryState(refreshRemote: Bool = true) {
+        if refreshRemote { onGeminiUsageRefresh?() }
         // Account history must refresh even while local IPC is still collecting
         // thread totals, including when the app-server finishes connecting.
         refreshCodexAccountUsageHistoryState()

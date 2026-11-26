@@ -22,7 +22,15 @@ enum AgentGridCell: Equatable {
 /// computes one of these from live session state according to the user's
 /// `islandRightSlot` preference; the view side is agnostic to which
 /// setting produced it.
+struct WeeklyQuotaPresentation: Equatable, Hashable, Identifiable {
+    let title: String
+    let remaining: Int?
+    let timeRemaining: Int?
+    var id: String { title }
+}
+
 enum IslandRightSlotContent: Equatable {
+    case weekly([WeeklyQuotaPresentation])
     case count(Int)              // "×N" badge
     case agents([AgentGridCell]) // balanced grid, one tile per session
     case usage(
@@ -38,6 +46,22 @@ struct V6RightSlotView: View {
 
     var body: some View {
         switch content {
+        case .weekly(let quotas):
+            HStack(spacing: 9) {
+                ForEach(quotas) { quota in
+                    HStack(spacing: 3) {
+                        Text(quota.title).foregroundStyle(.white.opacity(0.8))
+                        VStack(spacing: 0) {
+                            Text(quota.remaining.map(String.init) ?? "—").foregroundStyle(.green)
+                            Text(quota.timeRemaining.map(String.init) ?? "—").foregroundStyle(.white)
+                        }
+                        Text("%").foregroundStyle(.white.opacity(0.8))
+                    }
+                    .accessibilityLabel("\(quota.title) weekly, quota \(quota.remaining.map(String.init) ?? "unknown") percent, time \(quota.timeRemaining.map(String.init) ?? "unknown") percent")
+                }
+            }
+            .font(.system(size: 9, weight: .bold, design: .monospaced))
+            .fixedSize()
         case .count(let n):
             Text("×\(n)")
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -67,6 +91,8 @@ struct V6RightSlotView: View {
     /// without HStack compression forcing a wrap.
     static func intrinsicWidth(of content: IslandRightSlotContent) -> CGFloat {
         switch content {
+        case .weekly(let quotas):
+            return CGFloat(quotas.reduce(0) { $0 + $1.title.count + 5 }) * 5.6 + CGFloat(max(0, quotas.count - 1)) * 9
         case .count(let n):
             let digits = Double(max(1, String(n).count))
             // "×" + digits at 11pt mono ≈ 7.2pt/char.
@@ -390,12 +416,14 @@ enum V6ClosedLayout: Equatable {
 }
 
 private enum RightSlotKey: Hashable {
+    case weekly([WeeklyQuotaPresentation])
     case count(Int)
     case agents(Int)
     case usage(Int?, Int?)
 
     init(_ content: IslandRightSlotContent) {
         switch content {
+        case .weekly(let quotas): self = .weekly(quotas)
         case .count(let n):    self = .count(n)
         case .agents(let cs):  self = .agents(cs.count)
         case .usage(let quota, let time): self = .usage(quota, time)

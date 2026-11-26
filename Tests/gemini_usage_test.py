@@ -1,0 +1,91 @@
+"""Regression fixtures for the read-only Antigravity collector (no real credentials)."""
+import datetime
+import importlib.util
+from pathlib import Path
+import shutil
+import sqlite3
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+SCRIPT = Path(__file__).resolve().parents[1] / "Sources/OpenIslandApp/Resources/gemini-usage.py"
+spec = importlib.util.spec_from_file_location("gemini_usage", SCRIPT)
+collector = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(collector)
+
+
+def varint(value):
+    result = bytearray()
+    while value >= 128:
+        result.append((value & 127) | 128)
+        value >>= 7
+    result.append(value)
+    return bytes(result)
+
+
+def message(items):
+    result = b""
+    for key, value in items:
+        if isinstance(value, str):
+            value = value.encode()
+        if isinstance(value, bytes):
+            result += varint(key * 8 + 2) + varint(len(value)) + value
+        else:
+            result += varint(key * 8) + varint(value)
+    return result
+
+
+class GeminiCollectorTests(unittest.TestCase):
+    def test_deduplicates_steps_generations_and_copies_and_filters_other_models(self):
+        now = int(time.time()) - 60
+        usage = message([(1, 42), (2, 100), (3, 30), (5, 50), (9, 10), (10, 20), (11, "request-one")])
+        step = message([(24, message([(1, 42), (12, "gemini-example")])),
+                        (8, message([(1, now)])), (9, usage)])
+        generation = message([(1, message([(3, 42), (4, usage)]))])
+        claude = message([(24, message([(12, "claude-example")])),
+                          (8, message([(1, now)])),
+                          (9, message([(2, 999), (11, "request-claude")]))])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = sqlite3.connect(root / "conversation.db")
+            db.execute("create table steps (idx integer, metadata blob)")
+            db.execute("create table gen_metadata (idx integer, data blob)")
+            db.executemany("insert into steps values (?, ?)", [(1, step), (2, claude)])
+            db.execute("insert into gen_metadata values (?, ?)", (1, generation))
+            db.commit()
+            db.close()
+            shutil.copyfile(root / "conversation.db", root / "copy.db")
+            (root / "broken.db").symlink_to(root / "missing.db")
+            (root / "conversation_summaries.db").write_bytes(b"not a conversation store")
+            records, errors = collector.history([root, root])
+            self.assertEqual(errors, [])
+            self.assertEqual(records, [{"timestamp": now, "tokens": 180}])
+
+    def test_weekly_filters_short_windows_and_non_gemini_and_uses_only_weekly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory)
+            (profile / "antigravity-oauth-token").write_text(
+                '{"token":{"access_token":"fixture","expiry":"2099-01-01T00:00:00Z"}}')
+            buckets = [
+                {"bucketId": "gemini-a", "window": "weekly", "remainingFraction": .25},
+                {"bucketId": "gemini-b", "window": "session", "remainingFraction": .01},
+                {"bucketId": "3p-a", "window": "weekly", "remainingFraction": .02},
+                {"bucketId": "gemini-c", "window": "weekly", "remainingFraction": .03, "disabled": True},
+            ]
+            with patch.object(collector, "request", return_value={"groups": [{"buckets": buckets}]}):
+                windows, error = collector.weekly(profile)
+            self.assertIsNone(error)
+            self.assertEqual(windows, [{"remaining": 25, "resetsAt": None}])
+
+    def test_synthetic_reset_and_invalid_fraction_are_unknown(self):
+        now = time.time()
+        reset = datetime.datetime.fromtimestamp(now + 7 * 86400, datetime.timezone.utc).isoformat()
+        self.assertEqual(collector.weekly_window({"remainingFraction": 1, "resetTime": reset}, now),
+                         {"remaining": 100, "resetsAt": None})
+        for invalid in [float("nan"), float("inf"), -1, 2, True, "0.5"]:
+            self.assertIsNone(collector.weekly_window({"remainingFraction": invalid}, now))
+
+
+if __name__ == "__main__":
+    unittest.main()
