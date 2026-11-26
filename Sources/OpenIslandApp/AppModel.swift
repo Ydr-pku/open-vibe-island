@@ -997,7 +997,7 @@ final class AppModel {
         if showCodexUsage {
             let gemini = geminiUsage.weekly
             return .weekly([.init(
-                title: compactTitle ? "A." : "Antig.", remaining: gemini.map { Int(min(100, max(0, $0.remaining)).rounded()) },
+                title: compactTitle ? "A." : "Antigravity", remaining: gemini.map { Int(min(100, max(0, $0.remaining)).rounded()) },
                 timeRemaining: UsagePercentage.resetTimeRemaining(resetsAt: gemini?.resetDate, windowMinutes: 10_080)
             )])
         }
