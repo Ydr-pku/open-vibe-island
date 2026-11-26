@@ -979,22 +979,27 @@ final class AppModel {
         ClosedMonitorLabel.text(cpuHosts: cpuMonitor.hosts, npuState: npuMonitor.state)
     }
 
-    var islandOpenedMonitorHeaderWidth: CGFloat {
-        OpenedMonitorSummary.requiredWidth(cpuHostCount: cpuMonitor.activeHosts.count, showsNPU: npuMonitor.state.isMonitoring)
+    var islandOpenedUsageHeaderWidth: CGFloat {
+        [islandClosedLeftSlotContent(), islandClosedRightSlotContent()]
+            .compactMap { $0 }.map(V6RightSlotView.intrinsicWidth).max() ?? 40
     }
 
-    /// Codex usage takes priority while enabled, including an explicit unknown
+    func islandClosedLeftSlotContent() -> IslandRightSlotContent? {
+        guard showCodexUsage else { return nil }
+        let usage = officialClosedUsage
+        return .weekly([.init(title: "Codex", remaining: usage?.quotaRemainingPercentage,
+                              timeRemaining: usage?.resetTimeRemainingPercentage)])
+    }
+
+    /// Weekly quota takes priority while enabled, including an explicit unknown
     /// state before quota arrives. Otherwise use the task-slot preference.
     func islandClosedRightSlotContent() -> IslandRightSlotContent? {
         if showCodexUsage {
-            let usage = officialClosedUsage
             let gemini = geminiUsage.weekly
-            return .weekly([
-                .init(title: "Codex", remaining: usage?.quotaRemainingPercentage,
-                      timeRemaining: usage?.resetTimeRemainingPercentage),
-                .init(title: "Antig.", remaining: gemini.map { Int(min(100, max(0, $0.remaining)).rounded()) },
-                      timeRemaining: UsagePercentage.resetTimeRemaining(resetsAt: gemini?.resetDate, windowMinutes: 10_080))
-            ])
+            return .weekly([.init(
+                title: "Antig.", remaining: gemini.map { Int(min(100, max(0, $0.remaining)).rounded()) },
+                timeRemaining: UsagePercentage.resetTimeRemaining(resetsAt: gemini?.resetDate, windowMinutes: 10_080)
+            )])
         }
 
         let sessions = surfacedSessions

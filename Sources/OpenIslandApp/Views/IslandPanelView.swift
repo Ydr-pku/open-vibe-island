@@ -196,7 +196,7 @@ struct IslandPanelView: View {
         .onChange(of: CPUGridLayout.panelHeight(for: cpuMonitor)) { _, _ in
             model.refreshOverlayPlacement()
         }
-        .onChange(of: model.islandOpenedMonitorHeaderWidth) { _, _ in
+        .onChange(of: model.islandOpenedUsageHeaderWidth) { _, _ in
             model.refreshOverlayPlacement()
         }
         .onChange(of: cpuMonitor.selectedID) { _, _ in
@@ -273,7 +273,7 @@ struct IslandPanelView: View {
 
     // MARK: - v6 closed surface
 
-    /// Keep monitor status separate from the session label and usage slots.
+    /// The same weekly quota slots flank both the closed and opened island.
     @ViewBuilder
     private func v6ClosedSurface() -> some View {
         let layout: V6ClosedLayout = isExternalDisplayPlacement ? .external : .macbook
@@ -286,7 +286,8 @@ struct IslandPanelView: View {
             height: closedNotchHeight,
             physicalNotchWidth: layout == .macbook ? physicalNotchWidth : 0,
             minWidth: 70,
-            monitorLabel: model.islandClosedMonitorLabel
+            monitorLabel: model.showCodexUsage ? nil : model.islandClosedMonitorLabel,
+            leftSlot: model.islandClosedLeftSlotContent()
         )
         .scaleEffect(isPopping ? 1.04 : 1, anchor: .top)
         .animation(popAnimation, value: isPopping)
@@ -344,17 +345,16 @@ struct IslandPanelView: View {
     private var openedHeaderContent: some View {
         if usesNotchAwareOpenedHeader {
             GeometryReader { geometry in
-                let providers = openedUsageProviders
                 let metrics = openedHeaderMetrics(for: geometry.size.width)
 
                 HStack(spacing: 0) {
-                    openedHeaderButtons
+                    openedLeftQuota
                         .frame(width: metrics.leftControlsWidth, alignment: .leading)
 
                     Color.clear
                         .frame(width: metrics.centerGapWidth)
 
-                    usageLaneView(providers, alignment: .trailing)
+                    openedRightQuota
                         .frame(width: metrics.rightUsageWidth, alignment: .trailing)
                 }
                 .padding(.horizontal, openedHeaderHorizontalPadding)
@@ -362,9 +362,9 @@ struct IslandPanelView: View {
             }
         } else {
             HStack(spacing: 12) {
-                openedHeaderButtons
+                openedLeftQuota
 
-                openedUsageSummary
+                openedRightQuota
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .padding(.leading, openedHeaderHorizontalPadding)
@@ -373,7 +373,21 @@ struct IslandPanelView: View {
         }
     }
 
-    private var openedHeaderButtons: some View {
+    @ViewBuilder
+    private var openedLeftQuota: some View {
+        if let slot = model.islandClosedLeftSlotContent() {
+            V6RightSlotView(content: slot)
+        }
+    }
+
+    @ViewBuilder
+    private var openedRightQuota: some View {
+        if let slot = model.islandClosedRightSlotContent() {
+            V6RightSlotView(content: slot)
+        }
+    }
+
+    private var monitorConnectionButtons: some View {
         TimelineView(.periodic(from: .now, by: 2)) { context in
             let cpuHosts = cpuMonitor.activeHosts
             let cpuUsage = cpuHosts.map { host in
@@ -445,6 +459,10 @@ struct IslandPanelView: View {
             if isNotificationMode {
                 notificationSession
             } else {
+                monitorConnectionButtons
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, sessionListSideInset)
+
                 if cpuMonitor.selectedHost != nil {
                     CPUUsagePanels(monitor: cpuMonitor)
                         .padding(.horizontal, sessionListSideInset)
@@ -892,7 +910,7 @@ struct IslandPanelView: View {
         let contentWidth = max(0, totalWidth - (horizontalPadding * 2))
         guard usesNotchAwareOpenedHeader,
               let screen = targetOverlayScreen else {
-            let controlsWidth = model.islandOpenedMonitorHeaderWidth
+            let controlsWidth = model.islandOpenedUsageHeaderWidth
             return OpenedHeaderMetrics(
                 leftControlsWidth: min(contentWidth, controlsWidth),
                 centerGapWidth: 0,

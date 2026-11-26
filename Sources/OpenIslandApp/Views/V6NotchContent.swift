@@ -300,15 +300,19 @@ struct V6ClosedPill: View {
     /// width that fits just the glyph.
     var minWidth: CGFloat = 70
     var monitorLabel: String? = nil
+    var leftSlot: IslandRightSlotContent? = nil
 
-    private var leftWidth: CGFloat { ClosedMonitorLabel.width(for: monitorLabel) }
+    private var leftWidth: CGFloat {
+        leftSlot.map(V6RightSlotView.intrinsicWidth) ?? ClosedMonitorLabel.width(for: monitorLabel)
+    }
 
     static func contentWidth(layout: V6ClosedLayout, height: CGFloat, physicalNotchWidth: CGFloat,
                              label: String?, rightSlot: IslandRightSlotContent?,
                              monitorLabel: String? = nil,
+                             leftSlot: IslandRightSlotContent? = nil,
                              minWidth: CGFloat = 70) -> CGFloat {
         let pad = height / 2
-        let leftW = ClosedMonitorLabel.width(for: monitorLabel)
+        let leftW = leftSlot.map(V6RightSlotView.intrinsicWidth) ?? ClosedMonitorLabel.width(for: monitorLabel)
         let rightW = rightSlot.map { V6RightSlotView.intrinsicWidth(of: $0) } ?? 0
         if layout == .macbook {
             return physicalNotchWidth + 2 * max(44, max(leftW, rightW) + pad)
@@ -319,7 +323,9 @@ struct V6ClosedPill: View {
 
     @ViewBuilder
     private var leftContent: some View {
-        if let monitorLabel {
+        if let leftSlot {
+            V6RightSlotView(content: leftSlot)
+        } else if let monitorLabel {
             Text(monitorLabel)
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.75))
@@ -348,7 +354,7 @@ struct V6ClosedPill: View {
 
     private var externalBody: some View {
         let width = Self.contentWidth(layout: .external, height: height, physicalNotchWidth: 0,
-                                      label: label, rightSlot: rightSlot, monitorLabel: monitorLabel, minWidth: minWidth)
+                                      label: label, rightSlot: rightSlot, monitorLabel: monitorLabel, leftSlot: leftSlot, minWidth: minWidth)
 
         return ZStack {
             V6ClosedPillShape()
@@ -378,6 +384,7 @@ struct V6ClosedPill: View {
             .timingCurve(0.4, 0, 0.2, 1, duration: 0.45),
             value: AnyHashable([
                 AnyHashable(label ?? ""),
+                AnyHashable(leftSlot.map(RightSlotKey.init) ?? .none),
                 AnyHashable(rightSlot.map(RightSlotKey.init) ?? .none),
                 AnyHashable(mode),
             ])
@@ -388,7 +395,7 @@ struct V6ClosedPill: View {
 
     private var macbookBody: some View {
         let outer = Self.contentWidth(layout: .macbook, height: height, physicalNotchWidth: physicalNotchWidth,
-                                      label: nil, rightSlot: rightSlot, monitorLabel: monitorLabel)
+                                      label: nil, rightSlot: rightSlot, monitorLabel: monitorLabel, leftSlot: leftSlot)
 
         return ZStack {
             V6ClosedPillShape()

@@ -33,7 +33,7 @@ struct AgentsGridRightSlotTests {
             ]
         )
 
-        guard case let .weekly(quotas)? = model.islandClosedRightSlotContent() else {
+        guard case let .weekly(quotas)? = model.islandClosedLeftSlotContent() else {
             Issue.record("Expected official usage right-slot content")
             return
         }
@@ -50,7 +50,7 @@ struct AgentsGridRightSlotTests {
             usedPercentage: 27
         )
 
-        guard case let .weekly(quotas)? = model.islandClosedRightSlotContent() else {
+        guard case let .weekly(quotas)? = model.islandClosedLeftSlotContent() else {
             Issue.record("Expected rollout rate limits to use the quota slot")
             return
         }
@@ -66,8 +66,8 @@ struct AgentsGridRightSlotTests {
             makeSession(id: "s-\($0)", firstSeenAt: .now, updatedAt: .now)
         })
 
-        if case .weekly(let quotas) = model.islandClosedRightSlotContent() {
-            #expect(quotas.map(\.title) == ["Codex", "Antig."])
+        if case .weekly(let quotas) = model.islandClosedLeftSlotContent() {
+            #expect(quotas.map(\.title) == ["Codex"])
             #expect(quotas.first?.remaining == nil)
             #expect(quotas.first?.timeRemaining == nil)
         } else {
@@ -79,8 +79,8 @@ struct AgentsGridRightSlotTests {
             capturedAt: .now,
             windows: []
         )
-        if case .weekly(let quotas) = model.islandClosedRightSlotContent() {
-            #expect(quotas.map(\.title) == ["Codex", "Antig."])
+        if case .weekly(let quotas) = model.islandClosedLeftSlotContent() {
+            #expect(quotas.map(\.title) == ["Codex"])
             #expect(quotas.first?.remaining == nil)
             #expect(quotas.first?.timeRemaining == nil)
         } else {

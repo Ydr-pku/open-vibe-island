@@ -469,7 +469,7 @@ final class OverlayPanelController {
             )
         }
 
-        let panelWidth = openedPanelWidth(for: screen, monitorHeaderWidth: model.islandOpenedMonitorHeaderWidth)
+        let panelWidth = openedPanelWidth(for: screen, monitorHeaderWidth: model.islandOpenedUsageHeaderWidth)
         let contentHeight = openedContentHeight(for: model)
         // Use at least the empty-state height so the window doesn't shrink
         // when sessions come and go while opened.
@@ -497,7 +497,8 @@ final class OverlayPanelController {
             physicalNotchWidth: isNotched ? screen.notchSize.width : 0,
             label: isNotched ? nil : model.islandClosedLabel(),
             rightSlot: model.islandClosedRightSlotContent(),
-            monitorLabel: model.islandClosedMonitorLabel
+            monitorLabel: model.showCodexUsage ? nil : model.islandClosedMonitorLabel,
+            leftSlot: model.islandClosedLeftSlotContent()
         )
         return width * (model.notchStatus == .popping ? 1.04 : 1)
     }
@@ -510,7 +511,7 @@ final class OverlayPanelController {
             && model.hasCodexUsageHistory
             && !isNotificationMode
             ? Self.usageHistoryOverviewHeight
-                + ((model.codexLocalUsageSnapshot?.sources.isEmpty == false) ? 16 : 0)
+                + ((model.codexLocalUsageSnapshot?.sources.isEmpty == false || !model.geminiUsage.sources.isEmpty) ? 16 : 0)
                 + ((model.codexLocalUsageSnapshot?.unattributedRemoteTokens ?? 0) > 0 ? 18 : 0)
                 + ((model.codexLocalUsageSnapshot?.unattributedRemoteHourlyTokens ?? 0) > 0 ? 18 : 0)
             : 0
@@ -523,7 +524,7 @@ final class OverlayPanelController {
                 || model.npuMonitor.state == .connected || model.npuMonitor.state == .connecting
             let npuHeight = showNPU ? NPUIslandPresentation.contentHeight(for: model.npuMonitor) : 0
             return max(Self.openedEmptyStateHeight,
-                       hintHeight + usageHistoryHeight + 8 + cpuHeight + npuHeight + (cpuHeight > 0 && npuHeight > 0 ? 8 : 0))
+                       hintHeight + usageHistoryHeight + IslandChromeMetrics.headerControlButtonSize + 16 + cpuHeight + npuHeight + (cpuHeight > 0 && npuHeight > 0 ? 8 : 0))
         }
 
         // Use SwiftUI-measured height when available (accurate after first render).
