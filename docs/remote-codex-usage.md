@@ -1,5 +1,12 @@
 # Remote Codex Desktop Usage
 
+Island reads account-wide quota and daily token history from the connected
+Codex desktop app-server when available. It can also start a short-lived
+app-server from T3 Code's managed Codex CLI in `~/.t3/tools/codex/<version>/bin/codex`,
+with the desktop bundle's CLI as a fallback. These reads use the CLI's local
+Codex login. The quota display uses the windows returned by that account, and
+falls back to local rollout snapshots if live quota is unavailable.
+
 The desktop IPC collector routes each candidate by its actual Codex host ID.
 Local candidates come from the session registry and diagnostic thread IDs;
 remote candidates come from the desktop's saved remote project and explicit

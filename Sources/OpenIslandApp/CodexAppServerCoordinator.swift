@@ -20,13 +20,19 @@ final class CodexAppServerCoordinator {
     @ObservationIgnored
     private let resolveExecutable: () -> URL?
 
+    @ObservationIgnored
+    private let resolveT3Executable: () -> URL?
+
     init(resolveExecutable: @escaping () -> URL? = {
         guard let bundleURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex") else {
             return nil
         }
         return CodexAppServerCoordinator.bundledCodexExecutable(in: bundleURL)
+    }, resolveT3Executable: @escaping () -> URL? = {
+        CodexAppServerCoordinator.t3CodexExecutable()
     }) {
         self.resolveExecutable = resolveExecutable
+        self.resolveT3Executable = resolveT3Executable
     }
 
     /// Callback to emit AgentEvents into AppModel.
@@ -109,27 +115,58 @@ final class CodexAppServerCoordinator {
         .first { isExecutable($0.path) }
     }
 
-    func readUsageSnapshot() async throws -> CodexUsageSnapshot? {
-        guard let client, isConnected else {
-            throw CodexAppServerError.notConnected
+    static func t3CodexExecutable(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        fileManager: FileManager = .default
+    ) -> URL? {
+        let tools = home.appendingPathComponent(".t3/tools/codex", isDirectory: true)
+        guard let versions = try? fileManager.contentsOfDirectory(
+            at: tools, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+        ) else { return nil }
+
+        return versions.sorted {
+            $0.lastPathComponent.compare($1.lastPathComponent, options: .numeric) == .orderedDescending
         }
-        return try await client.readRateLimits()
+        .map { $0.appendingPathComponent("bin/codex", isDirectory: false) }
+        .first { fileManager.isExecutableFile(atPath: $0.path) }
+    }
+
+    func readUsageSnapshot() async throws -> CodexUsageSnapshot? {
+        try await readAccountData { try await $0.readRateLimits() }
     }
 
     func readAccountUsageSnapshot() async throws -> CodexAccountUsageSnapshot {
-        if let client, isConnected {
-            return try await client.readAccountUsage()
-        }
-        // Account history is available even when the desktop UI is closed.
-        // This short-lived reader must not mark the desktop as connected or
-        // discover threads and emit desktop-session events.
-        guard let executable = resolveExecutable() else {
+        guard let snapshot = try await readAccountData({ try await $0.readAccountUsage() }) else {
             throw CodexAppServerError.notConnected
         }
-        let reader = CodexAppServerClient(codexPath: executable.path)
-        defer { reader.stop() }
-        try await reader.start()
-        return try await reader.readAccountUsage()
+        return snapshot
+    }
+
+    private func readAccountData<Value: Sendable>(
+        _ read: (CodexAppServerClient) async throws -> Value?
+    ) async throws -> Value? {
+        var lastError: (any Error)?
+        if let client, isConnected {
+            do {
+                if let value = try await read(client) { return value }
+            } catch {
+                lastError = error
+            }
+        }
+
+        // Standalone account readers never become the desktop session connection.
+        for executable in [resolveT3Executable(), resolveExecutable()].compactMap({ $0 }) {
+            let reader = CodexAppServerClient(codexPath: executable.path)
+            defer { reader.stop() }
+            do {
+                try await reader.start()
+                if let value = try await read(reader) { return value }
+            } catch {
+                lastError = error
+            }
+        }
+        if let lastError { throw lastError }
+        return nil
     }
 
     /// Disconnect and clean up.  Called when Codex.app is no longer running.

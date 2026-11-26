@@ -145,6 +145,9 @@ final class HookInstallationCoordinator {
     private var codexUsageMonitorTask: Task<Void, Never>?
 
     @ObservationIgnored
+    private var codexUsageRefreshInProgress = false
+
+    @ObservationIgnored
     private var codexUsageHistoryRefreshTask: Task<Void, Never>?
 
     @ObservationIgnored
@@ -829,8 +832,12 @@ final class HookInstallationCoordinator {
     }
 
     func refreshCodexUsageState() {
+        guard !codexUsageRefreshInProgress else { return }
+        codexUsageRefreshInProgress = true
+
         Task { [weak self] in
             guard let self else { return }
+            defer { self.codexUsageRefreshInProgress = false }
 
             if let codexLiveUsageProvider {
                 do {
@@ -839,8 +846,7 @@ final class HookInstallationCoordinator {
                         return
                     }
                 } catch {
-                    // Codex Desktop may be closed or still connecting. Fall
-                    // back to the latest local snapshot below.
+                    // Fall back to the latest local snapshot if live readers fail.
                 }
             }
 
