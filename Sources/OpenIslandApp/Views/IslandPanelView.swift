@@ -281,13 +281,13 @@ struct IslandPanelView: View {
         V6ClosedPill(
             mode: model.islandClosedMode,
             label: layout == .external ? model.islandClosedLabel() : nil,
-            rightSlot: model.islandClosedRightSlotContent(),
+            rightSlot: model.islandClosedRightSlotContent(compactTitle: true),
             layout: layout,
             height: closedNotchHeight,
             physicalNotchWidth: layout == .macbook ? physicalNotchWidth : 0,
             minWidth: 70,
             monitorLabel: model.showCodexUsage ? nil : model.islandClosedMonitorLabel,
-            leftSlot: model.islandClosedLeftSlotContent()
+            leftSlot: model.islandClosedLeftSlotContent(compactTitle: true)
         )
         .scaleEffect(isPopping ? 1.04 : 1, anchor: .top)
         .animation(popAnimation, value: isPopping)

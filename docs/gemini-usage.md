@@ -1,7 +1,7 @@
 # Gemini usage in the island
 
 Both collapsed and expanded headers show Codex on the left and Antig. on the
-right: **weekly** quota remaining (green) above weekly time remaining (white),
+right (abbreviated `C.` and `A.` when collapsed): **weekly** quota remaining (green) above weekly time remaining (white),
 both in percent. CPU/NPU connection controls sit below the token history card. Antig. includes only Gemini;
 when multiple Gemini weekly pools are present, the lowest remaining quota wins
 and the reset time comes from that same pool. Missing values display `—`.

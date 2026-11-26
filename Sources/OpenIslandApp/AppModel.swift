@@ -984,20 +984,20 @@ final class AppModel {
             .compactMap { $0 }.map(V6RightSlotView.intrinsicWidth).max() ?? 40
     }
 
-    func islandClosedLeftSlotContent() -> IslandRightSlotContent? {
+    func islandClosedLeftSlotContent(compactTitle: Bool = false) -> IslandRightSlotContent? {
         guard showCodexUsage else { return nil }
         let usage = officialClosedUsage
-        return .weekly([.init(title: "Codex", remaining: usage?.quotaRemainingPercentage,
+        return .weekly([.init(title: compactTitle ? "C." : "Codex", remaining: usage?.quotaRemainingPercentage,
                               timeRemaining: usage?.resetTimeRemainingPercentage)])
     }
 
     /// Weekly quota takes priority while enabled, including an explicit unknown
     /// state before quota arrives. Otherwise use the task-slot preference.
-    func islandClosedRightSlotContent() -> IslandRightSlotContent? {
+    func islandClosedRightSlotContent(compactTitle: Bool = false) -> IslandRightSlotContent? {
         if showCodexUsage {
             let gemini = geminiUsage.weekly
             return .weekly([.init(
-                title: "Antig.", remaining: gemini.map { Int(min(100, max(0, $0.remaining)).rounded()) },
+                title: compactTitle ? "A." : "Antig.", remaining: gemini.map { Int(min(100, max(0, $0.remaining)).rounded()) },
                 timeRemaining: UsagePercentage.resetTimeRemaining(resetsAt: gemini?.resetDate, windowMinutes: 10_080)
             )])
         }
