@@ -5,10 +5,19 @@ import datetime
 import json
 import math
 import os
+import re
 from pathlib import Path
 import sqlite3
 import time
 import urllib.request
+
+
+def iso_timestamp(raw):
+    # Go's RFC3339Nano output omits trailing zeroes. Python 3.9 (macOS)
+    # accepts only 3/6 fractional digits; normalize before parsing.
+    normalized = re.sub(r"\.(\d+)(?=Z|[+-]\d{2}:\d{2}|$)",
+                        lambda match: "." + match.group(1)[:6].ljust(6, "0"), raw)
+    return datetime.datetime.fromisoformat(normalized.replace("Z", "+00:00")).timestamp()
 
 
 def fields(data):
@@ -167,7 +176,7 @@ def weekly_window(quota, requested_at):
     reset = quota.get("resetTime")
     if reset:
         try:
-            at = datetime.datetime.fromisoformat(reset.replace("Z", "+00:00")).timestamp()
+            at = iso_timestamp(reset)
             # Full buckets can contain a synthetic now+7d rather than an active reset.
             if fraction == 1 and not quota.get("description") and abs(at - requested_at - 7 * 86400) <= 60:
                 reset = None
@@ -179,7 +188,7 @@ def weekly_window(quota, requested_at):
 def weekly(profile):
     try:
         token = json.loads((profile / "antigravity-oauth-token").read_text())["token"]
-        expiry = datetime.datetime.fromisoformat(token["expiry"].replace("Z", "+00:00")).timestamp()
+        expiry = iso_timestamp(token["expiry"])
         if expiry <= time.time():
             return [], "Antigravity sign-in expired. Start an Antigravity turn in T3 to refresh it."
         windows = []

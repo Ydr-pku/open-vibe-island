@@ -37,6 +37,27 @@ def message(items):
 
 
 class GeminiCollectorTests(unittest.TestCase):
+    def test_rfc3339_fraction_lengths_and_timezone_offsets(self):
+        for fraction in ["", ".2", ".23", ".232", ".2326", ".23265", ".232650", ".232650123"]:
+            raw = "2026-11-27T11:23:56" + fraction + "+02:00"
+            expected = datetime.datetime(2026, 11, 27, 9, 23, 56, tzinfo=datetime.timezone.utc).timestamp()
+            expected += float(fraction[:7] or 0)
+            self.assertAlmostEqual(collector.iso_timestamp(raw), expected, places=5)
+        self.assertEqual(collector.iso_timestamp("2026-11-27T09:23:56.23265Z"),
+                         collector.iso_timestamp("2026-11-27T11:23:56.232650+02:00"))
+
+    def test_five_digit_expiry_reaches_quota_api(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory)
+            (profile / "antigravity-oauth-token").write_text(
+                '{"token":{"access_token":"fixture","expiry":"2099-01-01T00:00:00.23265+02:00"}}')
+            response = {"buckets": [{"bucketId": "gemini-test", "window": "weekly", "remainingFraction": .4}]}
+            with patch.object(collector, "request", return_value=response) as request:
+                windows, error = collector.weekly(profile)
+            self.assertIsNone(error)
+            self.assertEqual(windows[0]["remaining"], 40)
+            request.assert_called_once()
+
     def test_deduplicates_steps_generations_and_copies_and_filters_other_models(self):
         now = int(time.time()) - 60
         usage = message([(1, 42), (2, 100), (3, 30), (5, 50), (9, 10), (10, 20), (11, "request-one")])
