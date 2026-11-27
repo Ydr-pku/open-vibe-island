@@ -3,6 +3,40 @@ import Testing
 @testable import OpenIslandApp
 
 struct GeminiUsageTests {
+    @Test func emptyQuotaKeepsLastSuccessWhileHistoryContinuesUpdating() throws {
+        let old = GeminiUsageSnapshot(records: [], weekly: .init(remaining: 42, resetsAt: "2026-11-28T00:00:00Z"),
+                                      errors: [], capturedAt: 100)
+        let failed = GeminiUsageSnapshot(records: [.init(timestamp: 200, tokens: 500)], weekly: nil,
+                                         errors: ["sign-in expired"], capturedAt: 200, historyComplete: true)
+        let retained = failed.preservingLastSuccess(from: old)
+        #expect(retained.weekly?.remaining == 42)
+        #expect(retained.weekly?.resetsAt == old.weekly?.resetsAt)
+        #expect(retained.quotaCapturedAt == 100)
+        #expect(retained.records.first?.tokens == 500)
+        let again = failed.preservingLastSuccess(from: retained)
+        #expect(again.quotaCapturedAt == 100)
+        let new = GeminiUsageSnapshot(records: [], weekly: .init(remaining: 0, resetsAt: nil), errors: [], capturedAt: 300)
+            .preservingLastSuccess(from: again)
+        #expect(new.weekly?.remaining == 0)
+        #expect(new.quotaCapturedAt == 300)
+        #expect(failed.preservingLastSuccess(from: nil).weekly == nil)
+    }
+
+    @MainActor @Test func staleQuotaSurvivesRestartAndFreshProbeTakesPriority() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let now = Date.now.timeIntervalSince1970
+        let old = GeminiUsageSnapshot(records: [], weekly: .init(remaining: 10, resetsAt: nil), errors: [], capturedAt: now - 3600)
+        let latest = GeminiUsageSnapshot(records: [], weekly: .init(remaining: 50, resetsAt: nil), errors: [], capturedAt: now - 900)
+        try JSONEncoder().encode(["local": latest, "remote": old]).write(to: url)
+        let restored = GeminiUsageMonitor(cacheURL: url)
+        #expect(restored.weekly?.remaining == 50)
+        #expect(restored.status.contains("last successful"))
+        let fresh = GeminiUsageSnapshot(records: [], weekly: .init(remaining: 80, resetsAt: nil), errors: [], capturedAt: now)
+        try JSONEncoder().encode(["local": fresh, "remote": old]).write(to: url)
+        #expect(GeminiUsageMonitor(cacheURL: url).weekly?.remaining == 80)
+    }
+
     @Test func bucketsUseDisplayTimezoneAndExcludeFutureAndOldRecords() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
@@ -27,7 +61,7 @@ struct GeminiUsageTests {
                                       weekly: nil, errors: [], capturedAt: 100)
         let partial = GeminiUsageSnapshot(records: [], weekly: .init(remaining: 30, resetsAt: nil),
                                           errors: ["read failed"], capturedAt: 200, historyComplete: false)
-        let result = partial.preservingHistory(from: old)
+        let result = partial.preservingLastSuccess(from: old)
         #expect(result.records.first?.tokens == 500)
         #expect(result.weekly?.remaining == 30)
         #expect(result.capturedAt == 200)

@@ -23,10 +23,19 @@ struct GeminiUsageSnapshot: Codable, Sendable {
     let capturedAt: TimeInterval
     var historyComplete: Bool? = nil
 
-    func preservingHistory(from previous: Self?) -> Self {
-        guard historyComplete == false, let previous else { return self }
-        return Self(records: previous.records, weekly: weekly, errors: errors,
-                    capturedAt: capturedAt, historyComplete: false)
+    // Independent of history refreshes, so failed quota probes cannot make an
+    // old quota look newly fetched. Older cache files use capturedAt.
+    var weeklyCapturedAt: TimeInterval? = nil
+
+    var quotaCapturedAt: TimeInterval? {
+        weekly == nil ? nil : (weeklyCapturedAt ?? capturedAt)
+    }
+
+    func preservingLastSuccess(from previous: Self?) -> Self {
+        Self(records: historyComplete == false ? (previous?.records ?? records) : records,
+             weekly: weekly ?? previous?.weekly, errors: errors,
+             capturedAt: capturedAt, historyComplete: historyComplete,
+             weeklyCapturedAt: weekly != nil ? capturedAt : previous?.quotaCapturedAt)
     }
 
     func buckets(hourly: Bool, now: Date = .now, calendar: Calendar = .current) -> [CodexUsageHistoryBucket] {
@@ -50,21 +59,27 @@ final class GeminiUsageMonitor {
     private(set) var snapshots: [String: GeminiUsageSnapshot] = [:]
     private(set) var errors: [String: String] = [:]
     private var refreshing = false
-    private let cacheURL = CodexSessionStore.defaultDirectoryURL.appendingPathComponent("gemini-usage.json")
+    private let cacheURL: URL
 
-    init() {
+    init(cacheURL: URL = CodexSessionStore.defaultDirectoryURL.appendingPathComponent("gemini-usage.json")) {
+        self.cacheURL = cacheURL
         if let data = try? Data(contentsOf: cacheURL),
            let cached = try? JSONDecoder().decode([String: GeminiUsageSnapshot].self, from: data) {
             snapshots = cached
         }
     }
 
-    var weekly: GeminiUsageSnapshot.Weekly? {
-        snapshots.values
-            .filter { Date.now.timeIntervalSince1970 - $0.capturedAt < 300 }
-            .compactMap(\.weekly)
-            .min { $0.remaining < $1.remaining }
+    private var selectedWeeklySnapshot: GeminiUsageSnapshot? {
+        let available = snapshots.values.filter { $0.weekly != nil }
+        let fresh = available.filter { Date.now.timeIntervalSince1970 - ($0.quotaCapturedAt ?? 0) < 300 }
+        // Prefer current probes over stale readings from an unavailable machine.
+        if let current = fresh.min(by: { $0.weekly!.remaining < $1.weekly!.remaining }) {
+            return current
+        }
+        return available.max { ($0.quotaCapturedAt ?? 0) < ($1.quotaCapturedAt ?? 0) }
     }
+
+    var weekly: GeminiUsageSnapshot.Weekly? { selectedWeeklySnapshot?.weekly }
 
     var sources: [CodexUsageSourceBuckets] {
         snapshots.keys.sorted().map { id in
@@ -75,7 +90,12 @@ final class GeminiUsageMonitor {
     }
 
     var status: String {
-        errors.keys.sorted().compactMap { errors[$0] }.joined(separator: "\n")
+        var messages = errors.keys.sorted().compactMap { errors[$0] }
+        if let at = selectedWeeklySnapshot?.quotaCapturedAt,
+           Date.now.timeIntervalSince1970 - at >= 300 {
+            messages.append("Showing the last successful Gemini quota from " + Date(timeIntervalSince1970: at).formatted() + ".")
+        }
+        return messages.joined(separator: "\n")
     }
 
     func refresh(remoteSources: [CodexRemoteUsageSource]) async {
@@ -108,7 +128,7 @@ final class GeminiUsageMonitor {
             }
             for await (id, snapshot, error) in group {
                 if let snapshot {
-                    snapshots[id] = snapshot.preservingHistory(from: snapshots[id])
+                    snapshots[id] = snapshot.preservingLastSuccess(from: snapshots[id])
                     errors[id] = snapshot.errors.isEmpty ? nil : snapshot.errors.joined(separator: "\n")
                 } else {
                     errors[id] = error

@@ -11,7 +11,11 @@ API with the existing saved login. It does not launch Codex Desktop, start a mod
 turn, renew credentials, or change provider files. An expired Antigravity login
 needs a new Antigravity turn in T3 before quota can refresh. A full weekly pool
 with a synthetic reset time has unknown time remaining, rather than an invented
-active weekly countdown. Quota is considered stale after five minutes.
+active weekly countdown. Quota is considered stale after five minutes but remains visible until a successful
+replacement arrives. Failed or empty probes preserve the last successful quota
+and its original reset time, including across app restarts. Fresh readings take
+priority over stale readings from unavailable machines; if all are stale, the
+most recently successful reading is shown. The tooltip reports its fetch time.
 
 Every two minutes, alongside the existing usage refresh, the bundled Python 3
 collector reads local Antigravity SQLite metadata and runs over the configured
