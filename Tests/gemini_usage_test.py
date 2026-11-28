@@ -107,6 +107,36 @@ class GeminiCollectorTests(unittest.TestCase):
         for invalid in [float("nan"), float("inf"), -1, 2, True, "0.5"]:
             self.assertIsNone(collector.weekly_window({"remainingFraction": invalid}, now))
 
+    def test_wal_database_without_sidecars_falls_back_to_immutable_read(self):
+        now = int(time.time()) - 60
+        usage = message([(1, 42), (2, 120), (11, "request-wal")])
+        step = message([(24, message([(1, 42), (12, "gemini-4-carbon")])),
+                        (8, message([(1, now)])), (9, usage)])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db_path = root / "closed_wal.db"
+            db = sqlite3.connect(db_path)
+            db.execute("pragma journal_mode=wal")
+            db.execute("create table steps (idx integer, metadata blob)")
+            db.execute("insert into steps values (?, ?)", (1, step))
+            db.commit()
+            db.close()
+            for suffix in ("-wal", "-shm"):
+                sidecar = Path(str(db_path) + suffix)
+                if sidecar.exists():
+                    sidecar.unlink()
+            real_connect = sqlite3.connect
+
+            def fake_connect(target, *args, **kwargs):
+                if isinstance(target, str) and target.endswith("?mode=ro"):
+                    raise sqlite3.OperationalError("unable to open database file")
+                return real_connect(target, *args, **kwargs)
+
+            with patch.object(sqlite3, "connect", side_effect=fake_connect):
+                records, errors = collector.history([root])
+            self.assertEqual(errors, [])
+            self.assertEqual(records, [{"timestamp": now, "tokens": 120}])
+
 
 if __name__ == "__main__":
     unittest.main()

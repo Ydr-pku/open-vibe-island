@@ -74,8 +74,23 @@ def stamp(message):
     return seconds + value(message, 2, 0) / 1e9 if seconds else None
 
 
+def connect_readonly(path):
+    try:
+        connection = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)
+        connection.execute("select 1 from sqlite_master limit 1").fetchall()
+        return connection
+    except sqlite3.OperationalError:
+        # Closed WAL databases without -shm/-wal sidecars reject mode=ro when
+        # creating -shm is disallowed or contended; immutable=1 reads the file as-is.
+        if (path.parent / (path.name + "-wal")).exists():
+            raise
+        connection = sqlite3.connect(path.as_uri() + "?immutable=1", uri=True, timeout=1)
+        connection.execute("select 1 from sqlite_master limit 1").fetchall()
+        return connection
+
+
 def candidates(path):
-    connection = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)
+    connection = connect_readonly(path)
     try:
         tables = {row[0] for row in connection.execute("select name from sqlite_master where type='table'")}
         for table, column, step in (("steps", "metadata", True), ("gen_metadata", "data", False)):
