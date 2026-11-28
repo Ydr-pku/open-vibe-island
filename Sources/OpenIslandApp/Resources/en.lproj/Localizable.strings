@@ -201,7 +201,7 @@
 "island.usageWaiting" = "Usage waiting";
 "island.usageHistory.title" = "Token usage";
 "island.usageHistory.official30d" = "Account 30d";
-"island.usageHistory.local30d" = "Sessions 30d";
+"island.usageHistory.local30d" = "Personal 30d";
 "island.usageHistory.today24h" = "Today 24h";
 "island.usageHistory.remoteUnattributed" = "Remote history without dates";
 "island.usageHistory.remoteUnattributedHelp" = "The app reported a cumulative total without daily timestamps. This amount is not included in the dated charts.";

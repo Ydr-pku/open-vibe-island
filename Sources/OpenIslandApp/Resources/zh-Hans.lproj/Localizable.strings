@@ -201,7 +201,7 @@
 "island.usageWaiting" = "等待用量数据";
 "island.usageHistory.title" = "Token 用量";
 "island.usageHistory.official30d" = "账户 30 日";
-"island.usageHistory.local30d" = "会话 30 日";
+"island.usageHistory.local30d" = "本人 30 日";
 "island.usageHistory.today24h" = "今日 24 时";
 "island.usageHistory.remoteUnattributed" = "远程历史未分日";
 "island.usageHistory.remoteUnattributedHelp" = "Codex App 只提供这部分用量的累计值，无法确定每天的分布，因此未计入上方日期图表。";
