@@ -382,7 +382,7 @@ struct IslandPanelView: View {
 
     @ViewBuilder
     private var openedRightQuota: some View {
-        if let slot = model.islandClosedRightSlotContent() {
+        if let slot = model.islandOpenedRightSlotContent() {
             V6RightSlotView(content: slot)
         }
     }
@@ -683,21 +683,51 @@ struct IslandPanelView: View {
     }
 
     private var usageSourceStyles: [UsageSourceStyle] {
-        let codex = model.codexLocalUsageSnapshot?.sources ?? []
-        let gemini = model.geminiUsage.sources
-        return [("Codex", codex), ("Antig.", gemini)].flatMap { provider, sources in
-            sources.map { source in
-                let local = source.sourceID == "local"
-                let machine = local ? lang.t("island.usageHistory.localSource")
-                    : model.hooks.codexRemoteUsageSources.first { $0.hostID == source.sourceID }?.sshAlias
-                        ?? lang.t("island.usageHistory.remoteSource")
-                let color: Color = provider == "Codex"
-                    ? (local ? Color(red: 0.35, green: 0.95, blue: 0.48) : Color(red: 0.08, green: 0.52, blue: 0.23))
-                    : (local ? Color(red: 1, green: 0.68, blue: 0.28) : Color(red: 0.72, green: 0.32, blue: 0.05))
-                return UsageSourceStyle(id: provider + "/" + source.sourceID,
-                                        label: provider + " · " + machine, color: color)
-            }
+        let codex = (model.codexLocalUsageSnapshot?.sources ?? []).map { source -> UsageSourceStyle in
+            let local = source.sourceID == "local"
+            let machine = local ? lang.t("island.usageHistory.localSource")
+                : model.hooks.codexRemoteUsageSources.first { $0.hostID == source.sourceID }?.sshAlias
+                    ?? lang.t("island.usageHistory.remoteSource")
+            let color = local ? Color(red: 0.35, green: 0.95, blue: 0.48) : Color(red: 0.08, green: 0.52, blue: 0.23)
+            return UsageSourceStyle(id: "Codex/" + source.sourceID, label: "Codex · " + machine, color: color)
         }
+        let gemini = model.geminiUsage.sources.map { source -> UsageSourceStyle in
+            let local = source.hostID == "local"
+            let machine = local ? lang.t("island.usageHistory.localSource")
+                : model.hooks.codexRemoteUsageSources.first { $0.hostID == source.hostID }?.sshAlias
+                    ?? lang.t("island.usageHistory.remoteSource")
+            let color = Self.geminiSourceColor(
+                local: local,
+                providerIndex: source.providerIndex,
+                providerCount: source.providerCountOnHost
+            )
+            return UsageSourceStyle(
+                id: "Antig./" + source.id,
+                label: source.providerLabel + " · " + machine,
+                color: color
+            )
+        }
+        return codex + gemini
+    }
+
+    private static func geminiSourceColor(local: Bool, providerIndex: Int, providerCount: Int) -> Color {
+        if local {
+            let palette: [Color] = [
+                Color(red: 1.00, green: 0.68, blue: 0.28),
+                Color(red: 0.98, green: 0.56, blue: 0.20),
+                Color(red: 0.94, green: 0.46, blue: 0.14),
+            ]
+            return palette[min(max(0, providerIndex), palette.count - 1)]
+        }
+        guard providerCount > 1 else {
+            return Color(red: 0.72, green: 0.32, blue: 0.05)
+        }
+        let remotePalette: [Color] = [
+            Color(red: 0.85, green: 0.42, blue: 0.09),
+            Color(red: 0.66, green: 0.26, blue: 0.05),
+            Color(red: 0.54, green: 0.20, blue: 0.04),
+        ]
+        return remotePalette[min(max(0, providerIndex), remotePalette.count - 1)]
     }
 
     private func usageSourceSegments(key: String, hourly: Bool, geminiOnly: Bool = false) -> [UsageHistorySegment] {
@@ -706,12 +736,17 @@ struct IslandPanelView: View {
         return usageSourceStyles.compactMap { style in
             let isGemini = style.id.hasPrefix("Antig./")
             guard !geminiOnly || isGemini else { return nil }
-            let sources = isGemini ? gemini : codex
-            let prefix = isGemini ? "Antig./" : "Codex/"
-            let sourceID = String(style.id.dropFirst(prefix.count))
-            guard let source = sources.first(where: { $0.sourceID == sourceID }),
-                  let tokens = (hourly ? source.hourlyBuckets : source.dailyBuckets).first(where: { $0.key == key })?.tokens,
-                  tokens > 0 else { return nil }
+            let tokens: Int64?
+            if isGemini {
+                let sourceID = String(style.id.dropFirst("Antig./".count))
+                guard let source = gemini.first(where: { $0.id == sourceID }) else { return nil }
+                tokens = (hourly ? source.hourlyBuckets : source.dailyBuckets).first(where: { $0.key == key })?.tokens
+            } else {
+                let sourceID = String(style.id.dropFirst("Codex/".count))
+                guard let source = codex.first(where: { $0.sourceID == sourceID }) else { return nil }
+                tokens = (hourly ? source.hourlyBuckets : source.dailyBuckets).first(where: { $0.key == key })?.tokens
+            }
+            guard let tokens, tokens > 0 else { return nil }
             return UsageHistorySegment(source: style, tokens: tokens)
         }
     }

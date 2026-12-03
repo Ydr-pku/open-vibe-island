@@ -23,10 +23,17 @@ enum AgentGridCell: Equatable {
 /// `islandRightSlot` preference; the view side is agnostic to which
 /// setting produced it.
 struct WeeklyQuotaPresentation: Equatable, Hashable, Identifiable {
+    let id: String
     let title: String
     let remaining: Int?
     let timeRemaining: Int?
-    var id: String { title }
+
+    init(id: String? = nil, title: String, remaining: Int?, timeRemaining: Int?) {
+        self.id = id ?? title
+        self.title = title
+        self.remaining = remaining
+        self.timeRemaining = timeRemaining
+    }
 }
 
 enum IslandRightSlotContent: Equatable {

@@ -137,6 +137,67 @@ class GeminiCollectorTests(unittest.TestCase):
             self.assertEqual(errors, [])
             self.assertEqual(records, [{"timestamp": now, "tokens": 120}])
 
+    def test_collect_separates_multiple_providers_in_configured_order(self):
+        import hashlib
+        import json
+
+        now = int(time.time()) - 60
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            settings_dir = home / ".t3/userdata"
+            settings_dir.mkdir(parents=True)
+            (settings_dir / "settings.json").write_text(json.dumps({
+                "providerInstances": {
+                    "antigravity": {
+                        "driver": "antigravity",
+                        "displayName": "Antigravity",
+                        "enabled": True,
+                    },
+                    "antigravity_antigravityultra": {
+                        "driver": "antigravity",
+                        "displayName": "AntigravityUltra",
+                        "enabled": True,
+                    },
+                }
+            }))
+
+            for instance_id, email, tokens, req_id in [
+                ("antigravity", "first@example.com", 200, "req-1"),
+                ("antigravity_antigravityultra", "second@example.com", 500, "req-2"),
+            ]:
+                digest = hashlib.sha256(instance_id.encode()).hexdigest()
+                profile = settings_dir / "providers/antigravity" / digest / "antigravity-acp"
+                (profile / "conversations").mkdir(parents=True)
+                (profile / "antigravity-oauth-token").write_text(json.dumps({
+                    "id_token_email": email,
+                    "token": {"access_token": instance_id, "expiry": "2099-01-01T00:00:00Z"},
+                }))
+                db = sqlite3.connect(profile / "conversations/conv.db")
+                db.execute("create table steps (idx integer, metadata blob)")
+                step = message([(24, message([(1, 42), (12, "gemini-4-carbon")])),
+                                (8, message([(1, now)])),
+                                (9, message([(1, 42), (2, tokens), (11, req_id)]))])
+                db.execute("insert into steps values (?, ?)", (1, step))
+                db.commit()
+                db.close()
+
+            def fake_request(url, token, body, env=None):
+                fraction = 0.31 if token == "antigravity" else 0.95
+                return {"buckets": [{"bucketId": "gemini-weekly", "window": "weekly", "remainingFraction": fraction}]}
+
+            with patch.object(collector, "request", side_effect=fake_request):
+                snapshot = collector.collect(home=home, extra_data_dirs="")
+
+            self.assertEqual([p["id"] for p in snapshot["providers"]],
+                             ["antigravity", "antigravity_antigravityultra"])
+            self.assertEqual([p["name"] for p in snapshot["providers"]],
+                             ["Antigravity", "AntigravityUltra"])
+            self.assertNotEqual(snapshot["providers"][0]["accountID"], snapshot["providers"][1]["accountID"])
+            self.assertEqual(snapshot["providers"][0]["records"], [{"timestamp": now, "tokens": 200}])
+            self.assertEqual(snapshot["providers"][1]["records"], [{"timestamp": now, "tokens": 500}])
+            self.assertAlmostEqual(snapshot["providers"][0]["weekly"]["remaining"], 31)
+            self.assertAlmostEqual(snapshot["providers"][1]["weekly"]["remaining"], 95)
+
 
 if __name__ == "__main__":
     unittest.main()

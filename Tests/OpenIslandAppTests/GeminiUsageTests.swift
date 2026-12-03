@@ -74,4 +74,91 @@ struct GeminiUsageTests {
         #expect(plain.resetDate == fractional.resetDate)
         #expect(GeminiUsageSnapshot.Weekly(remaining: 100, resetsAt: nil).resetDate == nil)
     }
+
+    @MainActor @Test func multipleRemoteProvidersSeparateHistoryAndSelectSecondAccountWhenCollapsed() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let now = Date.now.timeIntervalSince1970
+
+        let local = GeminiUsageSnapshot(
+            records: [.init(timestamp: now - 60, tokens: 100)],
+            weekly: .init(remaining: 31, resetsAt: "2026-12-08T07:57:30Z"),
+            errors: [],
+            capturedAt: now,
+            historyComplete: true,
+            providers: [
+                .init(
+                    id: "antigravity",
+                    name: "Antigravity",
+                    accountID: "acct-1",
+                    records: [.init(timestamp: now - 60, tokens: 100)],
+                    weekly: .init(remaining: 31, resetsAt: "2026-12-08T07:57:30Z"),
+                    errors: [],
+                    historyComplete: true
+                )
+            ]
+        )
+        let remote = GeminiUsageSnapshot(
+            records: [.init(timestamp: now - 60, tokens: 300), .init(timestamp: now - 60, tokens: 700)],
+            weekly: .init(remaining: 95, resetsAt: "2026-12-10T06:06:30Z"),
+            errors: ["Antigravity sign-in expired. Start an Antigravity turn in T3 to refresh it."],
+            capturedAt: now,
+            historyComplete: true,
+            providers: [
+                .init(
+                    id: "antigravity",
+                    name: "Antigravity",
+                    accountID: "acct-1",
+                    records: [.init(timestamp: now - 60, tokens: 300)],
+                    weekly: nil,
+                    errors: ["Antigravity sign-in expired. Start an Antigravity turn in T3 to refresh it."],
+                    historyComplete: true
+                ),
+                .init(
+                    id: "antigravity_antigravityultra",
+                    name: "AntigravityUltra",
+                    accountID: "acct-2",
+                    records: [.init(timestamp: now - 60, tokens: 700)],
+                    weekly: .init(remaining: 95, resetsAt: "2026-12-10T06:06:30Z"),
+                    errors: [],
+                    historyComplete: true
+                ),
+            ]
+        )
+        try JSONEncoder().encode(["local": local, "remote": remote]).write(to: url)
+
+        let monitor = GeminiUsageMonitor(cacheURL: url)
+        #expect(monitor.accounts.count == 2)
+        #expect(monitor.accounts.map(\.expandedTitle) == ["Antig.", "Ultra"])
+        #expect(monitor.accounts[0].weekly?.remaining == 31)
+        #expect(monitor.accounts[1].weekly?.remaining == 95)
+        // Collapsed shows only the second account.
+        #expect(monitor.weekly?.remaining == 95)
+        // Sign-in expired on remote acct-1 is suppressed because local acct-1 is fresh.
+        #expect(monitor.status.isEmpty)
+
+        // All three series (local + two remote providers) appear independently in chart sources.
+        #expect(monitor.sources.count == 3)
+        #expect(monitor.sources.map(\.providerLabel) == ["Antig.", "Antig.", "Antig. Ultra"])
+
+        let model = AppModel()
+        model.showCodexUsage = true
+        model.geminiUsage.setSnapshotsForTesting(["local": local, "remote": remote])
+
+        if case let .weekly(closedQuotas)? = model.islandClosedRightSlotContent(compactTitle: true) {
+            #expect(closedQuotas.count == 1)
+            #expect(closedQuotas[0].title == "A.")
+            #expect(closedQuotas[0].remaining == 95)
+        } else {
+            Issue.record("Expected collapsed right slot to show only the second account")
+        }
+
+        if case let .weekly(openedQuotas)? = model.islandOpenedRightSlotContent() {
+            #expect(openedQuotas.count == 2)
+            #expect(openedQuotas.map(\WeeklyQuotaPresentation.title) == ["Antig.", "Ultra"])
+            #expect(openedQuotas.map(\WeeklyQuotaPresentation.remaining) == [31, 95])
+        } else {
+            Issue.record("Expected opened right slot to show both Antigravity accounts")
+        }
+    }
 }
