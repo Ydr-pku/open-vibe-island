@@ -150,14 +150,6 @@ struct GeminiUsageSnapshot: Codable, Sendable {
 
 @Observable @MainActor
 final class GeminiUsageMonitor {
-    struct AccountQuota: Sendable, Equatable, Identifiable {
-        let id: String
-        let name: String
-        let expandedTitle: String
-        let weekly: GeminiUsageSnapshot.Weekly?
-        let capturedAt: TimeInterval?
-    }
-
     private(set) var snapshots: [String: GeminiUsageSnapshot] = [:]
     private(set) var transportErrors: [String: String] = [:]
     private var hostOrder: [String] = []
@@ -187,64 +179,32 @@ final class GeminiUsageMonitor {
         return result
     }
 
-    var accounts: [AccountQuota] {
-        let hosts = orderedHostIDs
-        // Multi-provider hosts define explicit provider order (e.g. primary then Ultra),
-        // keeping account indices stable regardless of which account is active locally.
-        let discoveryHosts = hosts.filter { (snapshots[$0]?.effectiveProviders.count ?? 0) > 1 }
-            + hosts.filter { (snapshots[$0]?.effectiveProviders.count ?? 0) <= 1 }
+    // T3 calls the primary provider AntigravityPro on the remote host and
+    // Antigravity locally. Prefer the explicit Pro identity across both.
+    private var proAccountKey: String? {
+        let providers = orderedHostIDs.flatMap { snapshots[$0]?.effectiveProviders ?? [] }
+        let namedPro = providers.first {
+            ["pro", "antigravitypro"].contains($0.name.lowercased().filter(\.isLetter))
+        }
+        return (namedPro ?? providers.first {
+            $0.id == "antigravity" && $0.name.caseInsensitiveCompare("Antigravity") == .orderedSame
+        })?.accountKey
+    }
 
-        var orderedKeys: [String] = []
-        var namesByKey: [String: String] = [:]
-        var candidatesByKey: [String: [(weekly: GeminiUsageSnapshot.Weekly, capturedAt: TimeInterval)]] = [:]
-
-        for hostID in discoveryHosts {
-            guard let snapshot = snapshots[hostID] else { continue }
-            for provider in snapshot.effectiveProviders {
-                let key = provider.accountKey
-                if !orderedKeys.contains(key) {
-                    orderedKeys.append(key)
-                }
-                if namesByKey[key] == nil, !provider.name.isEmpty {
-                    namesByKey[key] = provider.name
-                }
-                if let weekly = provider.weekly {
-                    let capturedAt = provider.quotaCapturedAt(fallback: snapshot.quotaCapturedAt ?? snapshot.capturedAt)
-                        ?? snapshot.capturedAt
-                    candidatesByKey[key, default: []].append((weekly, capturedAt))
-                }
+    private var proReading: (weekly: GeminiUsageSnapshot.Weekly, at: TimeInterval)? {
+        guard let key = proAccountKey else { return nil }
+        let candidates = snapshots.values.flatMap { snapshot in
+            snapshot.effectiveProviders.compactMap { provider -> (weekly: GeminiUsageSnapshot.Weekly, at: TimeInterval)? in
+                guard provider.accountKey == key, let weekly = provider.weekly else { return nil }
+                return (weekly, provider.weeklyCapturedAt ?? snapshot.capturedAt)
             }
         }
-
-        let now = Date.now.timeIntervalSince1970
-        let rawNames = orderedKeys.map { namesByKey[$0] ?? "Antigravity" }
-        let titles = Self.expandedTitles(for: rawNames)
-
-        return zip(orderedKeys.indices, orderedKeys).map { index, key in
-            let candidates = candidatesByKey[key] ?? []
-            let fresh = candidates.filter { now - $0.capturedAt < 300 }
-            let selected = fresh.min(by: { $0.weekly.remaining < $1.weekly.remaining })
-                ?? candidates.max(by: { $0.capturedAt < $1.capturedAt })
-            return AccountQuota(
-                id: key,
-                name: rawNames[index],
-                expandedTitle: titles[index],
-                weekly: selected?.weekly,
-                capturedAt: selected?.capturedAt
-            )
-        }
+        let cutoff = Date.now.timeIntervalSince1970 - 300
+        return candidates.filter { $0.at > cutoff }.min { $0.weekly.remaining < $1.weekly.remaining }
+            ?? candidates.max { $0.at < $1.at }
     }
 
-    /// Collapsed island displays the second Antigravity account when two or more
-    /// accounts exist, falling back to the sole account otherwise.
-    var collapsedAccount: AccountQuota? {
-        let current = accounts
-        return current.count >= 2 ? current[1] : current.first
-    }
-
-    var weekly: GeminiUsageSnapshot.Weekly? {
-        collapsedAccount?.weekly
-    }
+    var weekly: GeminiUsageSnapshot.Weekly? { proReading?.weekly }
 
     var sources: [GeminiUsageSourceSeries] {
         orderedHostIDs.flatMap { hostID -> [GeminiUsageSourceSeries] in
@@ -268,11 +228,9 @@ final class GeminiUsageMonitor {
 
     var status: String {
         let now = Date.now.timeIntervalSince1970
-        let currentAccounts = accounts
-        let freshAccountIDs = Set(currentAccounts.filter {
-            guard let at = $0.capturedAt else { return false }
-            return $0.weekly != nil && now - at < 300
-        }.map(\.id))
+        let selectedKey = proAccountKey
+        let lastRead = proReading?.at
+        let hasFreshQuota = lastRead.map { now - $0 < 300 } ?? false
 
         var messages: [String] = []
         for id in transportErrors.keys.sorted() {
@@ -285,7 +243,7 @@ final class GeminiUsageMonitor {
             for provider in snapshot.effectiveProviders {
                 for error in provider.errors {
                     let isSignInOrQuotaError = error.contains("sign-in") || error.contains("quota")
-                    if isSignInOrQuotaError && freshAccountIDs.contains(provider.accountKey) {
+                    if isSignInOrQuotaError && (provider.accountKey != selectedKey || hasFreshQuota) {
                         continue
                     }
                     if !messages.contains(error) {
@@ -294,11 +252,7 @@ final class GeminiUsageMonitor {
                 }
             }
         }
-        let staleDates = currentAccounts.compactMap { account -> TimeInterval? in
-            guard account.weekly != nil, let at = account.capturedAt, now - at >= 300 else { return nil }
-            return at
-        }
-        if let oldestStale = staleDates.min() {
+        if let oldestStale = lastRead, now - oldestStale >= 300 {
             messages.append("Showing the last successful Gemini quota from " + Date(timeIntervalSince1970: oldestStale).formatted() + ".")
         }
         return messages.joined(separator: "\n")
@@ -348,26 +302,6 @@ final class GeminiUsageMonitor {
             try? FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: cacheURL, options: .atomic)
         }
-    }
-
-    static func expandedTitles(for names: [String]) -> [String] {
-        guard names.count > 1 else {
-            return names.map { _ in "Antigravity" }
-        }
-        let base = names.map { raw -> String in
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, trimmed.caseInsensitiveCompare("Antigravity") != .orderedSame else {
-                return "Antig."
-            }
-            if trimmed.lowercased().hasPrefix("antigravity") {
-                let suffix = String(trimmed.dropFirst("antigravity".count))
-                    .trimmingCharacters(in: CharacterSet(charactersIn: " _-."))
-                if suffix.isEmpty { return "Antig." }
-                return suffix.count < 3 ? "Antig.\(suffix)" : suffix
-            }
-            return trimmed
-        }
-        return disambiguate(base, separator: "")
     }
 
     static func chartProviderLabels(for names: [String]) -> [String] {

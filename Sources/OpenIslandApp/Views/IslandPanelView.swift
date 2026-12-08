@@ -382,7 +382,7 @@ struct IslandPanelView: View {
 
     @ViewBuilder
     private var openedRightQuota: some View {
-        if let slot = model.islandOpenedRightSlotContent() {
+        if let slot = model.islandClosedRightSlotContent() {
             V6RightSlotView(content: slot)
         }
     }

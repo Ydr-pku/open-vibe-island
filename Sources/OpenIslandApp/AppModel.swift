@@ -983,7 +983,7 @@ final class AppModel {
     }
 
     var islandOpenedUsageHeaderWidth: CGFloat {
-        [islandClosedLeftSlotContent(), islandOpenedRightSlotContent()]
+        [islandClosedLeftSlotContent(), islandClosedRightSlotContent()]
             .compactMap { $0 }.map(V6RightSlotView.intrinsicWidth).max() ?? 40
     }
 
@@ -994,26 +994,6 @@ final class AppModel {
                               timeRemaining: usage?.resetTimeRemainingPercentage)])
     }
 
-    /// Expanded island header shows all Antigravity accounts side by side when
-    /// multiple providers are configured; collapsed shows only the second account.
-    func islandOpenedRightSlotContent() -> IslandRightSlotContent? {
-        guard showCodexUsage else {
-            return islandClosedRightSlotContent()
-        }
-        let accounts = geminiUsage.accounts
-        guard !accounts.isEmpty else {
-            return .weekly([.init(id: "antigravity", title: "Antigravity", remaining: nil, timeRemaining: nil)])
-        }
-        return .weekly(accounts.map { account in
-            .init(
-                id: account.id,
-                title: account.expandedTitle,
-                remaining: account.weekly.map { Int(min(100, max(0, $0.remaining)).rounded()) },
-                timeRemaining: UsagePercentage.resetTimeRemaining(resetsAt: account.weekly?.resetDate, windowMinutes: 10_080)
-            )
-        })
-    }
-
     /// Weekly quota takes priority while enabled, including an explicit unknown
     /// state before quota arrives. Otherwise use the task-slot preference.
     func islandClosedRightSlotContent(compactTitle: Bool = false) -> IslandRightSlotContent? {
@@ -1021,7 +1001,7 @@ final class AppModel {
             let gemini = geminiUsage.weekly
             return .weekly([.init(
                 id: "antigravity-collapsed",
-                title: compactTitle ? "A." : "Antigravity",
+                title: compactTitle ? "A." : "Antigravity Pro",
                 remaining: gemini.map { Int(min(100, max(0, $0.remaining)).rounded()) },
                 timeRemaining: UsagePercentage.resetTimeRemaining(resetsAt: gemini?.resetDate, windowMinutes: 10_080)
             )])

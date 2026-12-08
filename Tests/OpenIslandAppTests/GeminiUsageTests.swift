@@ -75,7 +75,19 @@ struct GeminiUsageTests {
         #expect(GeminiUsageSnapshot.Weekly(remaining: 100, resetsAt: nil).resetDate == nil)
     }
 
-    @MainActor @Test func multipleRemoteProvidersSeparateHistoryAndSelectSecondAccountWhenCollapsed() throws {
+    @MainActor @Test func cachedUltraAloneCannotSupplyProQuota() {
+        let ultra = GeminiUsageSnapshot.Provider(
+            id: "antigravity_antigravityultra", name: "AntigravityUltra",
+            records: [], weekly: .init(remaining: 95, resetsAt: nil), errors: []
+        )
+        let snapshot = GeminiUsageSnapshot(records: [], weekly: ultra.weekly, errors: [],
+                                          capturedAt: Date.now.timeIntervalSince1970, providers: [ultra])
+        let monitor = GeminiUsageMonitor()
+        monitor.setSnapshotsForTesting(["remote": snapshot])
+        #expect(monitor.weekly == nil)
+    }
+
+    @MainActor @Test func multipleRemoteProvidersSeparateHistoryAndShowOnlyProQuota() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
         defer { try? FileManager.default.removeItem(at: url) }
         let now = Date.now.timeIntervalSince1970
@@ -128,12 +140,7 @@ struct GeminiUsageTests {
         try JSONEncoder().encode(["local": local, "remote": remote]).write(to: url)
 
         let monitor = GeminiUsageMonitor(cacheURL: url)
-        #expect(monitor.accounts.count == 2)
-        #expect(monitor.accounts.map(\.expandedTitle) == ["Antig.", "Ultra"])
-        #expect(monitor.accounts[0].weekly?.remaining == 31)
-        #expect(monitor.accounts[1].weekly?.remaining == 95)
-        // Collapsed shows only the second account.
-        #expect(monitor.weekly?.remaining == 95)
+        #expect(monitor.weekly?.remaining == 31)
         // Sign-in expired on remote acct-1 is suppressed because local acct-1 is fresh.
         #expect(monitor.status.isEmpty)
 
@@ -148,17 +155,17 @@ struct GeminiUsageTests {
         if case let .weekly(closedQuotas)? = model.islandClosedRightSlotContent(compactTitle: true) {
             #expect(closedQuotas.count == 1)
             #expect(closedQuotas[0].title == "A.")
-            #expect(closedQuotas[0].remaining == 95)
+            #expect(closedQuotas[0].remaining == 31)
         } else {
-            Issue.record("Expected collapsed right slot to show only the second account")
+            Issue.record("Expected collapsed right slot to show only Pro")
         }
 
-        if case let .weekly(openedQuotas)? = model.islandOpenedRightSlotContent() {
-            #expect(openedQuotas.count == 2)
-            #expect(openedQuotas.map(\WeeklyQuotaPresentation.title) == ["Antig.", "Ultra"])
-            #expect(openedQuotas.map(\WeeklyQuotaPresentation.remaining) == [31, 95])
+        if case let .weekly(openedQuotas)? = model.islandClosedRightSlotContent() {
+            #expect(openedQuotas.count == 1)
+            #expect(openedQuotas.map(\WeeklyQuotaPresentation.title) == ["Antigravity Pro"])
+            #expect(openedQuotas.map(\WeeklyQuotaPresentation.remaining) == [31])
         } else {
-            Issue.record("Expected opened right slot to show both Antigravity accounts")
+            Issue.record("Expected opened right slot to show Pro")
         }
     }
 }
