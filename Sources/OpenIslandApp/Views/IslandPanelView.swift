@@ -452,7 +452,7 @@ struct IslandPanelView: View {
             if model.showCodexUsage,
                model.hasCodexUsageHistory,
                !isNotificationMode {
-                codexUsageHistoryOverview
+                UsageHistoryOverview(model: model)
                     .padding(.horizontal, sessionListSideInset)
             }
 
@@ -590,12 +590,19 @@ struct IslandPanelView: View {
             return "\(session.id)|running"
         }
     }
+}
 
-    private var codexUsageHistoryOverview: some View {
-        let official = usageHistoryPoints(kind: .officialDaily)
-        let local = usageHistoryPoints(kind: .localDaily)
-        let hourly = usageHistoryPoints(kind: .localHourly)
-        let sources = usageSourceStyles
+// Keep monitor updates in the parent from rebuilding the history charts.
+private struct UsageHistoryOverview: View {
+    let model: AppModel
+    private var lang: LanguageManager { model.lang }
+
+    var body: some View {
+        // Aggregate the provider records once for all 84 bars and the legend.
+        let sources = usageSources
+        let official = usageHistoryPoints(kind: .officialDaily, sources: sources)
+        let local = usageHistoryPoints(kind: .localDaily, sources: sources)
+        let hourly = usageHistoryPoints(kind: .localHourly, sources: sources)
 
         return VStack(spacing: 5) {
             HStack {
@@ -630,10 +637,10 @@ struct IslandPanelView: View {
                 showsHourAxis: true,
                 usesSourceColors: true
             )
-            if !sources.isEmpty {
+            if !sources.styles.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
-                        ForEach(sources) { source in
+                        ForEach(sources.styles) { source in
                             HStack(spacing: 3) {
                                 Circle().fill(source.color).frame(width: 5, height: 5)
                                 Text(source.label)
@@ -676,22 +683,20 @@ struct IslandPanelView: View {
         }
     }
 
-    private enum UsageHistoryKind {
-        case officialDaily
-        case localDaily
-        case localHourly
-    }
-
-    private var usageSourceStyles: [UsageSourceStyle] {
-        let codex = (model.codexLocalUsageSnapshot?.sources ?? []).map { source -> UsageSourceStyle in
+    private var usageSources: UsageHistorySources {
+        var result = UsageHistorySources()
+        for source in model.codexLocalUsageSnapshot?.sources ?? [] {
             let local = source.sourceID == "local"
             let machine = local ? lang.t("island.usageHistory.localSource")
                 : model.hooks.codexRemoteUsageSources.first { $0.hostID == source.sourceID }?.sshAlias
                     ?? lang.t("island.usageHistory.remoteSource")
             let color = local ? Color(red: 0.35, green: 0.95, blue: 0.48) : Color(red: 0.08, green: 0.52, blue: 0.23)
-            return UsageSourceStyle(id: "Codex/" + source.sourceID, label: "Codex · " + machine, color: color)
+            result.add(
+                style: .init(id: "Codex/" + source.sourceID, label: "Codex · " + machine, color: color),
+                daily: source.dailyBuckets, hourly: source.hourlyBuckets
+            )
         }
-        let gemini = model.geminiUsage.sources.map { source -> UsageSourceStyle in
+        for source in model.geminiUsage.sources {
             let local = source.hostID == "local"
             let machine = local ? lang.t("island.usageHistory.localSource")
                 : model.hooks.codexRemoteUsageSources.first { $0.hostID == source.hostID }?.sshAlias
@@ -701,13 +706,12 @@ struct IslandPanelView: View {
                 providerIndex: source.providerIndex,
                 providerCount: source.providerCountOnHost
             )
-            return UsageSourceStyle(
-                id: "Antig./" + source.id,
-                label: source.providerLabel + " · " + machine,
-                color: color
+            result.add(
+                style: .init(id: "Antig./" + source.id, label: source.providerLabel + " · " + machine, color: color),
+                daily: source.dailyBuckets, hourly: source.hourlyBuckets
             )
         }
-        return codex + gemini
+        return result
     }
 
     private static func geminiSourceColor(local: Bool, providerIndex: Int, providerCount: Int) -> Color {
@@ -730,41 +734,7 @@ struct IslandPanelView: View {
         return remotePalette[min(max(0, providerIndex), remotePalette.count - 1)]
     }
 
-    private func usageSourceSegments(key: String, hourly: Bool, geminiOnly: Bool = false) -> [UsageHistorySegment] {
-        let codex = model.codexLocalUsageSnapshot?.sources ?? []
-        let gemini = model.geminiUsage.sources
-        return usageSourceStyles.compactMap { style in
-            let isGemini = style.id.hasPrefix("Antig./")
-            guard !geminiOnly || isGemini else { return nil }
-            let tokens: Int64?
-            if isGemini {
-                let sourceID = String(style.id.dropFirst("Antig./".count))
-                guard let source = gemini.first(where: { $0.id == sourceID }) else { return nil }
-                tokens = (hourly ? source.hourlyBuckets : source.dailyBuckets).first(where: { $0.key == key })?.tokens
-            } else {
-                let sourceID = String(style.id.dropFirst("Codex/".count))
-                guard let source = codex.first(where: { $0.sourceID == sourceID }) else { return nil }
-                tokens = (hourly ? source.hourlyBuckets : source.dailyBuckets).first(where: { $0.key == key })?.tokens
-            }
-            guard let tokens, tokens > 0 else { return nil }
-            return UsageHistorySegment(source: style, tokens: tokens)
-        }
-    }
-
-    private func combinedUsagePoint(id: String, label: String, key: String, codexTokens: Int64?,
-                                    hourly: Bool, account: Bool = false) -> UsageHistoryPoint {
-        var segments = usageSourceSegments(key: key, hourly: hourly, geminiOnly: account)
-        let geminiTokens = segments.filter { $0.source.id.hasPrefix("Antig./") }.reduce(Int64(0)) { $0 + $1.tokens }
-        if let codexTokens, codexTokens > 0,
-           account || !segments.contains(where: { $0.source.id.hasPrefix("Codex/") }) {
-            segments.insert(.init(source: .init(id: "Codex/account", label: "Codex", color: .green),
-                                  tokens: codexTokens), at: 0)
-        }
-        let tokens = codexTokens.map { $0 + geminiTokens } ?? (geminiTokens > 0 ? geminiTokens : nil)
-        return UsageHistoryPoint(id: id, label: label, tokens: tokens, segments: segments)
-    }
-
-    private func usageHistoryPoints(kind: UsageHistoryKind) -> [UsageHistoryPoint] {
+    private func usageHistoryPoints(kind: UsageHistoryKind, sources: UsageHistorySources) -> [UsageHistoryPoint] {
         let calendar = Calendar.current
         let now = Date.now
         let today = calendar.startOfDay(for: now)
@@ -785,8 +755,7 @@ struct IslandPanelView: View {
                 let isCompleteDay = date <= yesterday
                 let isCovered = firstAvailableKey.map { key >= $0 } == true && isCompleteDay
                 let tokens = values[key] ?? (isCovered ? 0 : nil)
-                return combinedUsagePoint(id: "official-\(key)", label: key, key: key,
-                                          codexTokens: tokens, hourly: false, account: true)
+                return sources.point(kind: kind, key: key, codexTokens: tokens)
             }
 
         case .localDaily:
@@ -802,9 +771,8 @@ struct IslandPanelView: View {
                 }
                 let key = Self.dayKey(for: date, calendar: calendar)
                 let isCovered = firstAvailableKey.map { key >= $0 } == true
-                return combinedUsagePoint(id: "local-\(key)", label: key, key: key,
-                                          codexTokens: values[key] ?? (isCovered && !remoteHasUnattributed ? 0 : nil),
-                                          hourly: false)
+                let tokens = values[key] ?? (isCovered && !remoteHasUnattributed ? 0 : nil)
+                return sources.point(kind: kind, key: key, codexTokens: tokens)
             }
 
         case .localHourly:
@@ -817,9 +785,8 @@ struct IslandPanelView: View {
                 || (model.codexLocalUsageSnapshot?.unattributedRemoteHourlyTokens ?? 0) > 0
             return (0..<24).map { hour in
                 let key = String(format: "%02d", hour)
-                return combinedUsagePoint(id: "hour-\(key)", label: "\(key):00", key: key,
-                                          codexTokens: hour <= currentHour ? (values[key] ?? (remoteHasUnattributed ? nil : 0)) : nil,
-                                          hourly: true)
+                let tokens = hour <= currentHour ? (values[key] ?? (remoteHasUnattributed ? nil : 0)) : nil
+                return sources.point(kind: kind, key: key, codexTokens: tokens)
             }
         }
     }
@@ -833,7 +800,9 @@ struct IslandPanelView: View {
             components.day ?? 0
         )
     }
+}
 
+extension IslandPanelView {
     // MARK: - Helpers
 
     @ViewBuilder
@@ -1082,20 +1051,61 @@ struct IslandPanelView: View {
     }
 }
 
-private struct UsageHistoryPoint: Identifiable {
+enum UsageHistoryKind: String {
+    case officialDaily = "official"
+    case localDaily = "local"
+    case localHourly = "hour"
+}
+
+struct UsageHistorySources {
+    private(set) var styles: [UsageSourceStyle] = []
+    private var dailySegments: [String: [UsageHistorySegment]] = [:]
+    private var hourlySegments: [String: [UsageHistorySegment]] = [:]
+
+    mutating func add(style: UsageSourceStyle, daily: [CodexUsageHistoryBucket], hourly: [CodexUsageHistoryBucket]) {
+        styles.append(style)
+        for bucket in daily where bucket.tokens > 0 {
+            dailySegments[bucket.key, default: []].append(.init(source: style, tokens: bucket.tokens))
+        }
+        for bucket in hourly where bucket.tokens > 0 {
+            hourlySegments[bucket.key, default: []].append(.init(source: style, tokens: bucket.tokens))
+        }
+    }
+
+    func point(kind: UsageHistoryKind, key: String, codexTokens: Int64?) -> UsageHistoryPoint {
+        let hourly = kind == .localHourly
+        var segments = (hourly ? hourlySegments : dailySegments)[key] ?? []
+        if kind == .officialDaily {
+            // The account total replaces the per-machine Codex breakdown.
+            segments.removeAll { $0.source.isCodex }
+        }
+        let geminiTokens = segments.reduce(Int64(0)) { $0 + ($1.source.isCodex ? 0 : $1.tokens) }
+        if let codexTokens, codexTokens > 0, !segments.contains(where: { $0.source.isCodex }) {
+            segments.insert(.init(source: .init(id: "Codex/account", label: "Codex", color: .green),
+                                  tokens: codexTokens), at: 0)
+        }
+        let tokens = codexTokens.map { $0 + geminiTokens } ?? (geminiTokens > 0 ? geminiTokens : nil)
+        return UsageHistoryPoint(id: "\(kind.rawValue)-\(key)", label: hourly ? "\(key):00" : key,
+                                 tokens: tokens, segments: segments)
+    }
+}
+
+struct UsageHistoryPoint: Identifiable {
     let id: String
     let label: String
     let tokens: Int64?
     var segments: [UsageHistorySegment] = []
 }
 
-private struct UsageSourceStyle: Identifiable {
+struct UsageSourceStyle: Identifiable {
     let id: String
     let label: String
     let color: Color
+
+    var isCodex: Bool { id.hasPrefix("Codex/") }
 }
 
-private struct UsageHistorySegment: Identifiable {
+struct UsageHistorySegment: Identifiable {
     var id: String { source.id }
     let source: UsageSourceStyle
     let tokens: Int64

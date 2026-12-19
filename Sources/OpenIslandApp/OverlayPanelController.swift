@@ -511,7 +511,7 @@ final class OverlayPanelController {
             && model.hasCodexUsageHistory
             && !isNotificationMode
             ? Self.usageHistoryOverviewHeight
-                + ((model.codexLocalUsageSnapshot?.sources.isEmpty == false || !model.geminiUsage.sources.isEmpty) ? 16 : 0)
+                + ((model.codexLocalUsageSnapshot?.sources.isEmpty == false || !model.geminiUsage.snapshots.isEmpty) ? 16 : 0)
                 + ((model.codexLocalUsageSnapshot?.unattributedRemoteTokens ?? 0) > 0 ? 18 : 0)
                 + ((model.codexLocalUsageSnapshot?.unattributedRemoteHourlyTokens ?? 0) > 0 ? 18 : 0)
             : 0
